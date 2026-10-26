@@ -6,7 +6,7 @@ module.exports = (bot, ctx, guard) => {
     /^\/start(?:@\w+)?(?:\s.*)?$/,
     guard.onlyAllowed(async (msg) => {
       try {
-        await ctx.users.touch(msg.from);
+        await ctx.store.touch(msg.from);
       } catch (e) {
         // приветствие важнее, чем запись профиля
         console.warn('[english] профиль не сохранён:', e.message);

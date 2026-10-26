@@ -8,6 +8,12 @@ function parseIds(value) {
     .filter((s) => /^\d+$/.test(s));
 }
 
+function intFromEnv(value, fallback, min, max) {
+  const n = parseInt(value, 10);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, n));
+}
+
 function loadEnglishConfig(env = process.env) {
   // Админ — ты (Javo). Если отдельный ID не задан, берём владельца основного бота.
   const adminId =
@@ -21,6 +27,12 @@ function loadEnglishConfig(env = process.env) {
     botToken: String(env.ENGLISH_BOT_TOKEN || '').trim(),
     adminId,
     allowedIds,
+    geminiApiKey: String(env.GEMINI_API_KEY || '').trim(), // тот же ключ, что у основного бота
+    geminiModel: String(env.ENGLISH_GEMINI_MODEL || 'gemini-2.5-flash').trim(),
+    dailyLimit: intFromEnv(env.ENGLISH_DAILY_LIMIT, 40, 1, 500), // разборов на человека за 24 часа
+    maxVoiceSec: intFromEnv(env.ENGLISH_MAX_VOICE_SEC, 120, 10, 600),
+    entryTtlDays: intFromEnv(env.ENGLISH_ENTRY_TTL_DAYS, 30, 1, 365), // сколько хранить тексты разборов
+    level: 'A2-B1', // стартовая оценка уровня; в PR-2 станет настройкой профиля
   };
 }
 
