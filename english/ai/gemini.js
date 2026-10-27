@@ -2,10 +2,14 @@
 // Клиент свой, не из ai/gemini.js основного бота: нужны systemInstruction и responseSchema на каждый запрос,
 // и английский бот должен работать и отдельно (npm run english).
 const { GoogleGenerativeAI } = require('@google/generative-ai');
-const { stripOrdering } = require('./schema');
+const { stripOrdering, describeSchema } = require('./schema');
 const { AnalyzeError } = require('./errors');
 
 const DEFAULT_TIMEOUT_MS = 45000;
+
+// 400 из-за схемы (а не из-за аудио или самого запроса): неизвестное поле, слишком сложная схема.
+const isSchemaRejection = (e) =>
+  !!e && e.status === 400 && /schema|propertyOrdering|unknown name/i.test(String(e.message));
 
 // Возвращает async ({ systemInstruction, parts, schema, temperature }) => текст JSON.
 // thinking выключен, как в ai/gemini.js основного бота: иначе токены рассуждения съедают
@@ -17,12 +21,8 @@ function createJsonGenerator({ apiKey, model, timeoutMs = DEFAULT_TIMEOUT_MS, cl
   const thinkingOff = /flash/i.test(model || '');
 
   async function call({ systemInstruction, parts, schema, temperature }) {
-    const generationConfig = {
-      temperature,
-      maxOutputTokens: 4096,
-      responseMimeType: 'application/json',
-      responseSchema: schema,
-    };
+    const generationConfig = { temperature, maxOutputTokens: 4096, responseMimeType: 'application/json' };
+    if (schema) generationConfig.responseSchema = schema;
     if (thinkingOff) generationConfig.thinkingConfig = { thinkingBudget: 0 };
 
     const result = await gm.generateContent({
@@ -43,17 +43,26 @@ function createJsonGenerator({ apiKey, model, timeoutMs = DEFAULT_TIMEOUT_MS, cl
     return response.text();
   }
 
+  // Режимы по убыванию строгости. Если API отклонил схему, спускаемся на ступень ниже и запоминаем:
+  // дальше каждый запрос идёт сразу в рабочем режиме, без лишних неудачных попыток.
+  const modes = [
+    (r) => r, // полная схема с порядком полей
+    (r) => ({ ...r, schema: stripOrdering(r.schema) }), // без propertyOrdering
+    (r) => ({ ...r, schema: null, systemInstruction: `${r.systemInstruction}\n\n${describeSchema(r.schema)}` }), // схема текстом
+  ];
+  let mode = 0;
+
   return async function generateJson(request) {
-    try {
-      return await call(request);
-    } catch (e) {
-      // propertyOrdering необязателен: если API его не принял, повторяем без него
-      const unsupported =
-        e && e.status === 400 && /propertyOrdering|unknown name/i.test(String(e.message));
-      if (!unsupported) throw e;
-      return call({ ...request, schema: stripOrdering(request.schema) });
+    for (;;) {
+      try {
+        return await call(modes[mode](request));
+      } catch (e) {
+        if (mode >= modes.length - 1 || !isSchemaRejection(e)) throw e;
+        mode += 1;
+        console.warn(`[english] API отклонил схему ответа, перехожу на упрощённый режим ${mode}`);
+      }
     }
   };
 }
 
-module.exports = { createJsonGenerator, AnalyzeError };
+module.exports = { createJsonGenerator, isSchemaRejection, AnalyzeError };

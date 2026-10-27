@@ -100,4 +100,33 @@ function stripOrdering(node) {
   return node;
 }
 
-module.exports = { responseSchema, stripOrdering, STATUSES, LEVELS, CATEGORIES };
+// Запасной режим, если API не принимает responseSchema: ту же форму просим текстом.
+function skeleton(node) {
+  if (node.type === SchemaType.OBJECT) {
+    const fields = Object.entries(node.properties).map(([key, value]) => `"${key}": ${skeleton(value)}`);
+    return `{ ${fields.join(', ')} }`;
+  }
+  if (node.type === SchemaType.ARRAY) return `[ ${skeleton(node.items)}, ... ]`;
+  if (node.enum) return `"${node.enum.join(' | ')}"`;
+  return '"string"';
+}
+
+function fieldNotes(node, prefix = '') {
+  const lines = [];
+  for (const [key, value] of Object.entries(node.properties || {})) {
+    const path = prefix + key;
+    if (value.description) lines.push(`- ${path}: ${value.description}`);
+    if (value.properties) lines.push(...fieldNotes(value, `${path}.`));
+    if (value.items && value.items.properties) lines.push(...fieldNotes(value.items, `${path}[].`));
+  }
+  return lines;
+}
+
+function describeSchema(schema) {
+  return (
+    'Return ONLY one JSON object (no markdown, no comments) with exactly these keys, in this order:\n' +
+    `${skeleton(schema)}\n\nField notes:\n${fieldNotes(schema).join('\n')}`
+  );
+}
+
+module.exports = { responseSchema, stripOrdering, describeSchema, STATUSES, LEVELS, CATEGORIES };

@@ -11,10 +11,10 @@ const {
   classifyError,
   LIMITS,
 } = require('../ai/analyze');
-const { responseSchema, stripOrdering } = require('../ai/schema');
+const { responseSchema, stripOrdering, describeSchema } = require('../ai/schema');
 const { buildSystemPrompt, buildUserParts } = require('../ai/prompt');
 const { AnalyzeError } = require('../ai/errors');
-const { createJsonGenerator } = require('../ai/gemini');
+const { createJsonGenerator, isSchemaRejection } = require('../ai/gemini');
 
 const rawOk = (over = {}) => ({
   status: 'ok',
@@ -445,6 +445,46 @@ test('gemini: если API не принял propertyOrdering, повторяе�
   assert.equal(schemas.length, 2);
   assert.ok(JSON.stringify(schemas[0]).includes('propertyOrdering'));
   assert.equal(JSON.stringify(schemas[1]).includes('propertyOrdering'), false);
+});
+
+test('gemini: если API не принимает схему совсем, уходим на JSON без responseSchema; режим запоминается', async () => {
+  const requests = [];
+  const { client } = fakeClient(async (request) => {
+    requests.push(request);
+    if (request.generationConfig.responseSchema) {
+      throw httpError(400, 'The specified schema produces a constraint that has too many states for serving');
+    }
+    return okResponse();
+  });
+  const generate = createJsonGenerator({ client, model: 'gemini-2.5-flash' });
+  const req = { systemInstruction: 'SYS', parts: [], schema: responseSchema, temperature: 0.3 };
+
+  assert.equal(await generate(req), '{"ok":true}');
+  assert.equal(requests.length, 3, 'со схемой, без propertyOrdering, без схемы');
+  const last = requests[2];
+  assert.equal(last.generationConfig.responseSchema, undefined);
+  assert.equal(last.generationConfig.responseMimeType, 'application/json');
+  assert.match(last.systemInstruction, /^SYS\n\nReturn ONLY one JSON object/);
+
+  await generate(req);
+  assert.equal(requests.length, 4, 'режим запомнен: следующий запрос сразу без схемы');
+});
+
+test('gemini: ошибки 400 не про схему (например, аудио) не запускают запасные режимы', () => {
+  assert.equal(isSchemaRejection(httpError(400, 'Unable to process input audio')), false);
+  assert.equal(isSchemaRejection(httpError(400, 'Invalid argument')), false);
+  assert.equal(isSchemaRejection(httpError(500, 'schema')), false);
+  assert.equal(isSchemaRejection(httpError(400, 'Unknown name "propertyOrdering"')), true);
+  assert.equal(isSchemaRejection(httpError(400, 'response_schema is too complex')), true);
+});
+
+test('схема текстом: перечисляет все поля, значения enum и пояснения', () => {
+  const text = describeSchema(responseSchema);
+  for (const key of Object.keys(responseSchema.properties)) assert.ok(text.includes(`"${key}"`), key);
+  assert.match(text, /"status": "ok \| no_speech \| not_english \| unclear"/);
+  assert.match(text, /"mistakes": \[ \{ "wrong": "string", "right": "string", "category": "tense \|/);
+  assert.match(text, /- transcript: Verbatim transcript INCLUDING her mistakes/);
+  assert.match(text, /- mistakes\[\]\.why_uz: /);
 });
 
 test('gemini: другие ошибки 400 не повторяются, без ключа генератор не создаётся', async () => {
