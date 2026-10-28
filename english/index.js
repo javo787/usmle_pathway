@@ -3,12 +3,24 @@ const TelegramBot = require('node-telegram-bot-api');
 const { loadEnglishConfig } = require('./config');
 const registerHandlers = require('./handlers');
 
+// Gemini создаётся при первом разборе: без ключа бот всё равно стартует (/start, /talk, /id работают).
+function createDefaultAnalyze(cfg) {
+  let generateJson = null;
+  return async (input) => {
+    if (!generateJson) {
+      const { createJsonGenerator } = require('./ai/gemini');
+      generateJson = createJsonGenerator({ apiKey: cfg.geminiApiKey, model: cfg.geminiModel });
+    }
+    return require('./ai/analyze').analyze(input, { generateJson });
+  };
+}
+
 /**
  * Запускает бота. Возвращает экземпляр или null, если бот не запущен
  * (нет токена, токен совпал с основным ботом).
  * Из-за конфигурации не бросает: основной бот не должен падать.
  *
- * opts (для тестов): env, BotClass, users.
+ * opts (для тестов): env, BotClass, store, analyze, fetchAudio.
  */
 function startEnglishBot(opts = {}) {
   const env = opts.env || process.env;
@@ -30,16 +42,24 @@ function startEnglishBot(opts = {}) {
       '[english] Нет разрешённых (ENGLISH_ALLOWED_TG_IDS / ENGLISH_ADMIN_TG_ID) — бот отвечает только на /id'
     );
   }
+  if (!cfg.geminiApiKey && !opts.analyze) {
+    console.warn('[english] GEMINI_API_KEY не задан — разбор сообщений работать не будет');
+  }
 
   const BotClass = opts.BotClass || TelegramBot;
-  const users = opts.users || require('./store');
+  const ctx = {
+    cfg,
+    store: opts.store || require('./store'),
+    analyze: opts.analyze || createDefaultAnalyze(cfg),
+    fetchAudio: opts.fetchAudio || require('./telegramFile').fetchAudio,
+  };
 
   const bot = new BotClass(cfg.botToken, { polling: true });
   bot.on('polling_error', (err) => {
     if (err.code !== 'EFATAL') console.error('[english] polling error:', err.code, err.message);
   });
 
-  registerHandlers(bot, { cfg, users });
+  registerHandlers(bot, ctx);
   console.log(`[english] бот запущен (разрешённых: ${cfg.allowedIds.size})`);
   return bot;
 }

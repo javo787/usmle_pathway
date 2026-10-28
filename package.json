@@ -8,7 +8,8 @@
     "start": "next start",
     "lint": "eslint",
     "english": "node english/standalone.js",
-    "test:english": "node --test english/test/english.test.js"
+    "english:try": "node english/scripts/try-analyze.js",
+    "test:english": "node --test english/test/english.test.js english/test/analyze.test.js english/test/render.test.js english/test/practice.test.js"
   },
   "dependencies": {
     "@auth/mongodb-adapter": "^3.11.1",
