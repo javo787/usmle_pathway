@@ -5,13 +5,19 @@ const EngUser = require('./models/EngUser');
 const EngEntry = require('./models/EngEntry');
 const EngMistake = require('./models/EngMistake');
 const EngVocab = require('./models/EngVocab');
+const { applyPractice } = require('./progress');
+const { gradeCard, firstDueAt, isLearned, LEARNED_BOX } = require('./srs');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+const idOf = (tgId) => String(tgId);
+const isId = (id) => mongoose.isValidObjectId(id);
+
+// ── профиль ─────────────────────────────────────────────────────────────
 
 // Создаёт профиль при первом /start, дальше обновляет имя и время последней активности.
 async function touch(from) {
   return EngUser.findOneAndUpdate(
-    { tgId: String(from.id) },
+    { tgId: idOf(from.id) },
     {
       $set: {
         firstName: from.first_name || '',
@@ -23,7 +29,10 @@ async function touch(from) {
   );
 }
 
+// ── разборы, ошибки, слова ──────────────────────────────────────────────
+
 // Слово попадает в личный словарь; повтор не дублируется, а увеличивает счётчик показов.
+// Новое слово впервые повторяем через день: сегодня она его только что видела.
 function vocabOps(tgId, items, now = new Date()) {
   return items.map((v) => ({
     updateOne: {
@@ -31,7 +40,7 @@ function vocabOps(tgId, items, now = new Date()) {
       update: {
         $set: { word: v.word, uz: v.uz, example: v.example, lastSeenAt: now },
         $inc: { seen: 1 },
-        $setOnInsert: { box: 0, dueAt: now },
+        $setOnInsert: { box: 0, dueAt: firstDueAt(now) },
       },
       upsert: true,
     },
@@ -81,14 +90,14 @@ async function saveAnalysis({ tgId, kind, analysis: a, durationSec = 0 }) {
 }
 
 async function getEntry(tgId, id) {
-  if (!mongoose.isValidObjectId(id)) return null;
-  return EngEntry.findOne({ _id: id, tgId: String(tgId) }).lean();
+  if (!isId(id)) return null;
+  return EngEntry.findOne({ _id: id, tgId: idOf(tgId) }).lean();
 }
 
 // Последние реплики за сутки: чтобы ответ был продолжением разговора, а не отдельной проверкой.
 async function recentContext(tgId, limit = 4) {
   const rows = await EngEntry.find({
-    tgId: String(tgId),
+    tgId: idOf(tgId),
     status: 'ok',
     createdAt: { $gte: new Date(Date.now() - DAY_MS) },
   })
@@ -103,7 +112,133 @@ async function recentContext(tgId, limit = 4) {
 }
 
 function countSince(tgId, since) {
-  return EngEntry.countDocuments({ tgId: String(tgId), createdAt: { $gte: since } });
+  return EngEntry.countDocuments({ tgId: idOf(tgId), createdAt: { $gte: since } });
 }
 
-module.exports = { touch, saveAnalysis, getEntry, recentContext, countSince, vocabOps };
+// ── серия и XP ──────────────────────────────────────────────────────────
+
+// Засчитывает практику: серия, заморозки, XP. Возвращает { stats, events, gainedXp }.
+async function recordPractice(tgId, { xp, today }) {
+  const id = idOf(tgId);
+  const user = (await EngUser.findOne({ tgId: id })) || new EngUser({ tgId: id });
+  const prev = user.stats || {};
+  const { stats, events } = applyPractice(
+    {
+      streak: prev.streak,
+      bestStreak: prev.bestStreak,
+      freezes: prev.freezes,
+      lastPracticeDate: prev.lastPracticeDate,
+    },
+    today
+  );
+  const total = { ...stats, xp: (prev.xp || 0) + xp };
+  user.stats = total;
+  user.lastActiveAt = new Date();
+  await user.save();
+  return { stats: total, events, gainedXp: xp };
+}
+
+// ── повторение слов ─────────────────────────────────────────────────────
+
+const toCard = (r) => ({
+  id: String(r._id),
+  word: r.word,
+  uz: r.uz,
+  example: r.example,
+  box: r.box,
+  dueAt: r.dueAt,
+});
+
+async function dueWords(tgId, now = new Date(), limit = 1) {
+  const rows = await EngVocab.find({ tgId: idOf(tgId), dueAt: { $lte: now } })
+    .sort({ dueAt: 1 })
+    .limit(limit)
+    .lean();
+  return rows.map(toCard);
+}
+
+async function getWord(tgId, id) {
+  if (!isId(id)) return null;
+  const row = await EngVocab.findOne({ _id: id, tgId: idOf(tgId) }).lean();
+  return row ? toCard(row) : null;
+}
+
+// Оценка слова. Условие dueAt <= now стоит в самом запросе на обновление:
+// двойной тап по кнопке не засчитается дважды (второй запрос ничего не найдёт и вернёт null).
+async function gradeWord(tgId, id, correct, now = new Date()) {
+  if (!isId(id)) return null;
+  const card = await EngVocab.findOne({ _id: id, tgId: idOf(tgId) }).lean();
+  if (!card) return null;
+  const next = gradeCard(card, correct, now);
+  const updated = await EngVocab.findOneAndUpdate(
+    { _id: id, tgId: idOf(tgId), dueAt: { $lte: now } },
+    { $set: { box: next.box, dueAt: next.dueAt, lastReviewedAt: now } },
+    { new: true }
+  ).lean();
+  return updated ? { ...toCard(updated), learned: isLearned(updated) } : null;
+}
+
+const countWords = (tgId) => EngVocab.countDocuments({ tgId: idOf(tgId) });
+
+// ── сводка и удаление ───────────────────────────────────────────────────
+
+async function progressSummary(tgId, { now = new Date() } = {}) {
+  const id = idOf(tgId);
+  const [user, weekMessages, total, learned, due, mistakes] = await Promise.all([
+    EngUser.findOne({ tgId: id }).lean(),
+    EngEntry.countDocuments({
+      tgId: id,
+      status: { $in: ['ok', 'not_english'] },
+      createdAt: { $gte: new Date(now.getTime() - 7 * DAY_MS) },
+    }),
+    EngVocab.countDocuments({ tgId: id }),
+    EngVocab.countDocuments({ tgId: id, box: { $gte: LEARNED_BOX } }),
+    EngVocab.countDocuments({ tgId: id, dueAt: { $lte: now } }),
+    EngMistake.aggregate([
+      { $match: { tgId: id, createdAt: { $gte: new Date(now.getTime() - 30 * DAY_MS) } } },
+      { $group: { _id: '$category', count: { $sum: 1 } } },
+      { $sort: { count: -1 } },
+      { $limit: 2 },
+    ]),
+  ]);
+  const s = (user && user.stats) || {};
+  return {
+    stats: {
+      streak: s.streak || 0,
+      bestStreak: s.bestStreak || 0,
+      freezes: s.freezes || 0,
+      xp: s.xp || 0,
+      lastPracticeDate: s.lastPracticeDate || '',
+    },
+    weekMessages,
+    vocab: { total, learned, due },
+    topMistakes: mistakes.map((m) => ({ category: m._id, count: m.count })),
+  };
+}
+
+// Удаляет всё, что бот знает о человеке.
+async function forgetAll(tgId) {
+  const id = idOf(tgId);
+  await Promise.all([
+    EngEntry.deleteMany({ tgId: id }),
+    EngMistake.deleteMany({ tgId: id }),
+    EngVocab.deleteMany({ tgId: id }),
+    EngUser.deleteOne({ tgId: id }),
+  ]);
+}
+
+module.exports = {
+  touch,
+  saveAnalysis,
+  getEntry,
+  recentContext,
+  countSince,
+  recordPractice,
+  dueWords,
+  getWord,
+  gradeWord,
+  countWords,
+  progressSummary,
+  forgetAll,
+  vocabOps,
+};

@@ -203,13 +203,27 @@ test('все тексты — кириллица; латиница только 
     texts.expired,
     texts.translation('Таржима'),
     texts.retryPrompt('Тест'),
+    texts.footer({ streak: 3, xp: 50, gained: 10, freezes: 1 }),
+    ...['milestone', 'freeze_earned', 'freeze_used', 'streak_lost'].map((type) => texts.event({ type, days: 7, was: 5 })),
+    texts.reviewCard({ n: 1, total: 5, uz: 'Тест', hint: '···' }),
+    texts.reviewShown({ uz: 'Тест', word: 'тест', example: '' }),
+    texts.reviewResult({ correct: true, word: 'тест', gained: 2 }),
+    texts.reviewResult({ correct: false, word: 'тест', gained: 1 }),
+    texts.noWords(0),
+    texts.noWords(3),
+    texts.reviewFinished(3),
+    texts.alreadyDone,
+    texts.progress({ streak: 1, bestStreak: 2, freezes: 0, xp: 5, weekMessages: 3, vocab: { total: 1, learned: 0, due: 0 }, topMistakes: [] }),
+    texts.forgetAsk,
+    texts.forgetDone,
+    texts.forgetCancelled,
     ...Object.values(texts.card),
     ...Object.values(texts.buttons),
   ];
   for (const s of samples) {
     const stripped = s
       .replace(/<[^>]+>/g, '')
-      .replace(/Telegram|ID|\/start|\/help|\/id|\/talk/g, '');
+      .replace(/Telegram|ID|XP|\/[a-z]+/g, ''); // команды и названия — технические слова
     assert.doesNotMatch(stripped, /[A-Za-z]/, `латиница в тексте: ${s}`);
   }
 });
@@ -265,6 +279,15 @@ test('vocabOps: upsert по слову в нижнем регистре, счё�
   assert.deepEqual(op.updateOne.filter, { tgId: '1', key: 'crispy crust' });
   assert.equal(op.updateOne.upsert, true);
   assert.deepEqual(op.updateOne.update.$inc, { seen: 1 });
-  assert.deepEqual(op.updateOne.update.$setOnInsert, { box: 0, dueAt: now });
+  // новое слово впервые повторяем через сутки
+  assert.deepEqual(op.updateOne.update.$setOnInsert, { box: 0, dueAt: new Date('2026-01-02T00:00:00Z') });
   assert.equal(op.updateOne.update.$set.word, 'Crispy  Crust');
+});
+
+test('у каждой категории ошибок из схемы есть подпись на узбекском', () => {
+  const { CATEGORIES } = require('../ai/schema');
+  for (const key of CATEGORIES) {
+    assert.ok(texts.categories[key], `нет подписи для категории ${key}`);
+    assert.match(texts.categories[key], /[\u0400-\u04FF]/);
+  }
 });

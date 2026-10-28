@@ -1,6 +1,8 @@
 // english/test/helpers.js — общие заглушки для тестов: подставной Telegram-бот, хранилище и разбор.
 // Каждый тестовый файл запускается отдельным процессом, поэтому глушить консоль здесь безопасно.
 const { startEnglishBot } = require('../index');
+const { applyPractice } = require('../progress');
+const { gradeCard, isLearned } = require('../srs');
 
 console.log = () => {};
 console.warn = () => {};
@@ -16,9 +18,11 @@ class FakeBot {
     this.sent = [];
     this.actions = [];
     this.answered = [];
+    this.edits = [];
     this.textHandlers = [];
     this.listeners = {};
     this.failHtml = false; // имитация "can't parse entities"
+    this.failEdit = false; // имитация «сообщение нельзя править»
   }
   onText(re, cb) {
     this.textHandlers.push({ re, cb });
@@ -32,6 +36,11 @@ class FakeBot {
     }
     this.sent.push({ chatId, text, options });
     return { message_id: this.sent.length };
+  }
+  async editMessageText(text, options) {
+    if (this.failEdit) throw new Error('ETELEGRAM: 400 Bad Request: message to edit not found');
+    this.edits.push({ text, options });
+    return true;
   }
   sendChatAction(chatId, action) {
     this.actions.push({ chatId, action });
@@ -106,12 +115,37 @@ function sampleAnalysis(overrides = {}) {
 }
 
 // Хранилище в памяти: те же методы, что в store.js, плюс журнал вызовов.
+// Серия и интервалы считаются настоящими чистыми функциями (progress.js, srs.js).
 function fakeStore(overrides = {}) {
-  const calls = { touch: [], saved: [] };
+  const calls = { touch: [], saved: [], practice: [], graded: [], forgot: [] };
   const entries = new Map();
+  const words = new Map();
+  const stats = new Map();
   let seq = 0;
+  let wordSeq = 0;
+  const emptyStats = () => ({ streak: 0, bestStreak: 0, freezes: 0, xp: 0, lastPracticeDate: '' });
+  const publicCard = (w) => ({ id: w.id, word: w.word, uz: w.uz, example: w.example, box: w.box, dueAt: w.dueAt });
+
   return {
     calls,
+    words,
+    stats,
+    // помощник для тестов: добавляет слово (по умолчанию уже пора повторять)
+    addWord(tgId, partial = {}) {
+      const id = String(++wordSeq).padStart(24, 'b'); // 24 hex-символа, как ObjectId
+      const w = {
+        id,
+        tgId: String(tgId),
+        word: 'topping',
+        uz: 'устига қўшимча',
+        example: 'My favorite topping is mushrooms.',
+        box: 0,
+        dueAt: new Date(0),
+        ...partial,
+      };
+      words.set(id, w);
+      return w;
+    },
     touch: async (from) => {
       calls.touch.push(from.id);
     },
@@ -126,6 +160,41 @@ function fakeStore(overrides = {}) {
     getEntry: async (tgId, id) => {
       const e = entries.get(id);
       return e && e.tgId === String(tgId) ? e : null;
+    },
+    recordPractice: async (tgId, { xp, today }) => {
+      calls.practice.push({ tgId: String(tgId), xp, today });
+      const prev = stats.get(String(tgId)) || emptyStats();
+      const r = applyPractice(prev, today);
+      const next = { ...r.stats, xp: prev.xp + xp };
+      stats.set(String(tgId), next);
+      return { stats: next, events: r.events, gainedXp: xp };
+    },
+    dueWords: async (tgId, now, limit = 1) =>
+      [...words.values()]
+        .filter((w) => w.tgId === String(tgId) && w.dueAt <= now)
+        .sort((a, b) => a.dueAt - b.dueAt)
+        .slice(0, limit)
+        .map(publicCard),
+    getWord: async (tgId, id) => {
+      const w = words.get(id);
+      return w && w.tgId === String(tgId) ? publicCard(w) : null;
+    },
+    gradeWord: async (tgId, id, correct, now) => {
+      const w = words.get(id);
+      if (!w || w.tgId !== String(tgId) || w.dueAt > now) return null; // как в store.js: двойной тап не засчитывается
+      Object.assign(w, gradeCard(w, correct, now));
+      calls.graded.push({ id, correct });
+      return { ...publicCard(w), learned: isLearned(w) };
+    },
+    countWords: async (tgId) => [...words.values()].filter((w) => w.tgId === String(tgId)).length,
+    progressSummary: async (tgId) => ({
+      stats: stats.get(String(tgId)) || emptyStats(),
+      weekMessages: calls.saved.length,
+      vocab: { total: words.size, learned: 0, due: 0 },
+      topMistakes: [],
+    }),
+    forgetAll: async (tgId) => {
+      calls.forgot.push(String(tgId));
     },
     ...overrides,
   };

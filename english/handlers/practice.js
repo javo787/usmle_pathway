@@ -2,6 +2,7 @@
 const texts = require('../texts');
 const { buildMessages } = require('../render');
 const { sendHtml } = require('../send');
+const { localDate, xpFor, countsAsPractice } = require('../progress');
 
 const MAX_AUDIO_BYTES = 8 * 1024 * 1024;
 const MAX_TEXT_CHARS = 1500;
@@ -21,8 +22,8 @@ function createPractice(bot, ctx) {
   const { cfg, store } = ctx;
   const inFlight = new Set(); // одно сообщение на человека за раз
 
-  async function deliver(chatId, analysis, entryId) {
-    for (const m of buildMessages(analysis, entryId)) {
+  async function deliver(chatId, analysis, entryId, progress) {
+    for (const m of buildMessages(analysis, entryId, progress)) {
       const extra = m.markup ? { reply_markup: m.markup } : {};
       if (m.html) await sendHtml(bot, chatId, m.text, extra);
       else await bot.sendMessage(chatId, m.text, extra);
@@ -92,7 +93,19 @@ function createPractice(bot, ctx) {
         null
       );
 
-      await deliver(chatId, analysis, entryId);
+      // Серия и XP: только за настоящую практику (не за тишину и неразборчивое)
+      const progress = countsAsPractice(analysis)
+        ? await soft(
+            () =>
+              store.recordPractice(tgId, {
+                xp: xpFor({ kind, analysis }),
+                today: localDate(new Date(), cfg.timezone),
+              }),
+            null
+          )
+        : null;
+
+      await deliver(chatId, analysis, entryId, progress);
       console.log(
         `[english] ${kind} ok tg=${tgId} status=${analysis.status} mistakes=${analysis.mistakes.length} ` +
           `vocab=${analysis.vocab.length} attempts=${meta.attempts} ${Date.now() - started}ms`

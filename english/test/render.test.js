@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { sampleAnalysis } = require('./helpers');
 
-const { renderCard, renderReply, replyKeyboard, buildMessages } = require('../render');
+const { renderCard, renderReply, replyKeyboard, progressFooter, buildMessages } = require('../render');
 const { normalizeAnalysis, LIMITS } = require('../ai/analyze');
 const { stripTags } = require('../send');
 const texts = require('../texts');
@@ -184,4 +184,46 @@ test('buildMessages: not_english без моста и слов превраща�
 
 test('лимиты из ai/analyze согласованы с рендером (на случай будущих правок)', () => {
   assert.ok(LIMITS.mistakes <= 3 && LIMITS.vocab <= 6 && LIMITS.upgrades <= 2 && LIMITS.pronunciation <= 2);
+});
+
+// ── серия и XP под ответом ──────────────────────────────────────────────
+
+const PROGRESS = {
+  stats: { streak: 7, xp: 120, freezes: 1 },
+  events: [{ type: 'milestone', days: 7 }, { type: 'freeze_earned' }],
+  gainedXp: 10,
+};
+
+test('progressFooter: пусто без данных, иначе курсив с серией, XP и праздничными строками', () => {
+  assert.equal(progressFooter(null), '');
+  assert.equal(progressFooter({}), '');
+  assert.equal(
+    progressFooter(PROGRESS),
+    '\n\n<i>🔥 7 кун · ⭐ 120 (+10) · ❄️ 1\n🎉 7 кун кетма-кет — зўр!\n❄️ +1 заморозка: бир кун қолдирсанг ҳам серия ўчмайди.</i>'
+  );
+});
+
+test('buildMessages: серия дописывается только к последнему сообщению', () => {
+  const [card, reply] = buildMessages(sampleAnalysis(), ENTRY_ID, PROGRESS);
+  assert.ok(!card.text.includes('🔥'));
+  assert.ok(reply.text.endsWith(progressFooter(PROGRESS)));
+  assert.ok(reply.text.startsWith('💬 Pizza is the best!'));
+  assert.equal(reply.markup.inline_keyboard[0].length, 2, 'кнопки на месте');
+});
+
+test('buildMessages: без ответа собеседника серия уходит под карточку', () => {
+  const [card, ...rest] = buildMessages(sampleAnalysis({ reply: '' }), ENTRY_ID, PROGRESS);
+  assert.equal(rest.length, 0);
+  assert.ok(card.text.endsWith(progressFooter(PROGRESS)));
+});
+
+test('buildMessages: у тишины и неразборчивого серии нет, даже если её передали', () => {
+  const quiet = buildMessages(normalizeAnalysis({ status: 'no_speech', transcript: '' }), ENTRY_ID, PROGRESS);
+  assert.deepEqual(quiet, [{ text: texts.noSpeech }]);
+});
+
+test('последнее сообщение с максимальной карточкой и длинной серией остаётся в лимите Telegram', () => {
+  const events = [{ type: 'milestone', days: 7 }, { type: 'freeze_earned' }, { type: 'freeze_used' }, { type: 'streak_lost', was: 12 }];
+  const messages = buildMessages(maxedAnalysis('слово '), ENTRY_ID, { ...PROGRESS, events });
+  for (const m of messages) assert.ok(parsedLength(m.text) <= 4096, `длина ${parsedLength(m.text)}`);
 });

@@ -32,6 +32,7 @@ function loadEnglishConfig(env = process.env) {
     dailyLimit: intFromEnv(env.ENGLISH_DAILY_LIMIT, 40, 1, 500), // разборов на человека за 24 часа
     maxVoiceSec: intFromEnv(env.ENGLISH_MAX_VOICE_SEC, 120, 10, 600),
     entryTtlDays: intFromEnv(env.ENGLISH_ENTRY_TTL_DAYS, 30, 1, 365), // сколько хранить тексты разборов
+    timezone: String(env.ENGLISH_TIMEZONE || 'Asia/Dushanbe').trim(), // граница дня для серии
     level: 'A2-B1', // стартовая оценка уровня; в PR-2 станет настройкой профиля
   };
 }
