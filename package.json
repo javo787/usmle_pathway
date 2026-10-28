@@ -6,7 +6,9 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "english": "node english/standalone.js",
+    "test:english": "node --test english/test/english.test.js"
   },
   "dependencies": {
     "@auth/mongodb-adapter": "^3.11.1",

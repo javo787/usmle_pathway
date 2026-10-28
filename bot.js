@@ -61,6 +61,13 @@ if (!CONFIG.botToken || !CONFIG.mongoUri || !ALLOWED_TG_IDS.length) {
   setupCallbackHandler(bot);
   registerCommands(bot, { callGemini });
 
+  // 6b. Английский бот для сестры (отдельный токен). Изолирован: ошибка здесь не роняет основной бот.
+  try {
+    require('./english').startEnglishBot();
+  } catch (e) {
+    console.warn('⚠️ English bot старта бермади:', e.message);
+  }
+
   // 7. HTTP для мониторинга
   http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'application/json' });
