@@ -18,4 +18,22 @@ async function sendHtml(bot, chatId, html, extra = {}) {
   }
 }
 
-module.exports = { sendHtml, stripTags };
+// Правит сообщение (например, показывает ответ в карточке слова и убирает кнопки).
+// Если править нельзя (сообщение удалено, устарело), отправляет новое, чтобы ответ не потерялся.
+async function editHtml(bot, chatId, messageId, html, extra = {}) {
+  const options = {
+    chat_id: chatId,
+    message_id: messageId,
+    parse_mode: 'HTML',
+    reply_markup: { inline_keyboard: [] },
+    ...extra,
+  };
+  try {
+    return await bot.editMessageText(html, options);
+  } catch (e) {
+    if (/not modified/i.test(String((e && e.message) || ''))) return null;
+    return sendHtml(bot, chatId, html, extra.reply_markup ? { reply_markup: extra.reply_markup } : {});
+  }
+}
+
+module.exports = { sendHtml, editHtml, stripTags };

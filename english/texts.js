@@ -1,7 +1,23 @@
 // english/texts.js — все тексты, которые видит сестра.
-// Язык: узбекский, кириллица, обращение на «сен». Латиница — только технические слова (Telegram, ID, команды).
-// Тексты стоит вычитать носителю языка.
+// Язык: узбекский, кириллица, обращение на «сен». Латиница — только технические слова (Telegram, ID, команды)
+// и английские примеры. Тексты стоит вычитать носителю языка.
 const { esc } = require('./html');
+
+// Категории ошибок (ai/schema.js → CATEGORIES) для сводки «энг кўп хато»
+const CATEGORY_LABELS = {
+  tense: 'замонлар',
+  verb_form: 'феъл шакллари',
+  subject_verb_agreement: 'эга ва феъл мослиги (he goes)',
+  article: 'артикллар (a / the)',
+  preposition: 'предлоглар (in / on / at)',
+  word_order: 'сўз тартиби',
+  plural: 'кўплик шакли',
+  pronoun: 'олмошлар',
+  word_choice: 'сўз танлаш',
+  vocabulary_gap: 'сўз етишмаслиги',
+  missing_word: 'тушиб қолган сўз',
+  other: 'бошқа',
+};
 
 module.exports = {
   refusal: '⛔ Кечирасиз, бу шахсий бот.',
@@ -16,9 +32,12 @@ module.exports = {
   help:
     'ℹ️ Буйруқлар:\n' +
     '/talk — гаплашиш учун янги савол\n' +
+    '/words — сўзларни такрорлаш\n' +
+    '/progress — натижам\n' +
     '/start — бошлаш\n' +
     '/help — ёрдам\n' +
-    '/id — Telegram ID рақамим\n\n' +
+    '/id — Telegram ID рақамим\n' +
+    '/forget — барча маълумотимни ўчириш\n\n' +
     '🎙 Инглизча овозли хабар ёки матн юбор — мен тушунтираман.',
 
   id: (id, allowed) =>
@@ -50,6 +69,67 @@ module.exports = {
     `💡 <b>Фойдали иборалар:</b>\n${p.phrases.map(([en, uz]) => `• ${esc(en)} — ${esc(uz)}`).join('\n')}\n\n` +
     '🎙 Овоз билан жавоб бер: 20–30 сония етарли! Инглизчасини билмаган сўзингни ўзбекча айтавер — мен ўргатаман.',
 
+  // Серия и XP: строка под ответом собеседника (простой текст, оборачивается в HTML снаружи)
+  footer: ({ streak, xp, gained, freezes }) =>
+    `🔥 ${streak} кун · ⭐ ${xp} (+${gained})` + (freezes ? ` · ❄️ ${freezes}` : ''),
+  event: (e) => {
+    switch (e.type) {
+      case 'milestone':
+        return `🎉 ${e.days} кун кетма-кет — зўр!`;
+      case 'freeze_earned':
+        return '❄️ +1 заморозка: бир кун қолдирсанг ҳам серия ўчмайди.';
+      case 'freeze_used':
+        return '❄️ Кечаги кун заморозка билан сақланди — серия давом этяпти!';
+      case 'streak_lost':
+        return `🌱 Серия узилди (${e.was} кун эди). Хафа бўлма — янгисини бошладик!`;
+      default:
+        return '';
+    }
+  },
+
+  // /words — повторение слов (HTML)
+  reviewCard: ({ n, total, uz, hint }) =>
+    `📚 <b>Сўз такрорлаш</b> (${n}/${total})\n«${esc(uz)}» — инглизчада қандай дейилади?\n\n💡 ${esc(hint)}`,
+  reviewShown: ({ uz, word, example }) =>
+    `📚 «${esc(uz)}»\n\n✅ <b>${esc(word)}</b>` + (example ? `\n<i>${esc(example)}</i>` : '') + '\n\nБилдингми?',
+  reviewResult: ({ correct, word, gained }) =>
+    correct
+      ? `✅ <b>${esc(word)}</b> — аъло! (+${gained} XP)`
+      : `🔁 <b>${esc(word)}</b> — эртага яна такрорлаймиз (+${gained} XP)`,
+  noWords: (total) =>
+    total
+      ? '🎉 Ҳозирча такрорлайдиган сўз йўқ. Янги сўзлар учун овозли хабар юбор ёки /talk ни бос.'
+      : '📚 Луғатинг ҳали бўш. Инглизча овозли хабар юбор — мен янги сўзлар бераман.',
+  reviewFinished: (count) => `🎉 Бугунги такрорлаш тугади: ${count} та сўз. Яхши иш!`,
+  alreadyDone: '✅ Бу сўз аллақачон жавобланган.',
+
+  // /progress (HTML)
+  categories: CATEGORY_LABELS,
+  progress: (p) => {
+    const lines = [
+      '📊 <b>Менинг натижам</b>',
+      '',
+      `🔥 Серия: ${p.streak} кун (энг яхши: ${p.bestStreak})` + (p.freezes ? ` · ❄️ ${p.freezes}` : ''),
+      `⭐ XP: ${p.xp}`,
+      '',
+      `🗓 Бу ҳафта: ${p.weekMessages} та хабар`,
+      `📚 Луғат: ${p.vocab.total} та сўз · ${p.vocab.learned} тасини билиб олдинг · ${p.vocab.due} таси такрорга тайёр`,
+    ];
+    if (p.topMistakes.length) {
+      const top = p.topMistakes
+        .map((m) => `${esc(CATEGORY_LABELS[m.category] || CATEGORY_LABELS.other)} — ${m.count} марта`)
+        .join('; ');
+      lines.push(`🎯 Энг кўп хато: ${top}`);
+    }
+    return lines.join('\n');
+  },
+
+  // /forget
+  forgetAsk:
+    '⚠️ Бу ҳамма нарсани ўчиради: сўзларинг, хаталар, серия ва ҳисоб. Қайтариб бўлмайди. Давом этамизми?',
+  forgetDone: '🧹 Ҳаммаси ўчирилди. Хоҳласанг, /start дан қайта бошлаймиз.',
+  forgetCancelled: '👍 Яхши, ҳеч нарса ўчирилмади.',
+
   // Заголовки карточки разбора (HTML)
   card: {
     heard: '🎧 <b>Сен айтдинг:</b>',
@@ -66,5 +146,10 @@ module.exports = {
   buttons: {
     translate: '🌐 Таржима',
     retry: '🔁 Қайта айт',
+    show: '💡 Жавобни кўрсат',
+    know: '✅ Билдим',
+    dontKnow: '❌ Билмадим',
+    yesDelete: '🗑 Ҳа, ўчир',
+    no: '↩️ Йўқ',
   },
 };

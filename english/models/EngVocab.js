@@ -1,5 +1,5 @@
 // english/models/EngVocab.js — личный словарь ученицы. Коллекция eng_vocab.
-// Поля box и dueAt нужны для интервальных повторений (PR-2): пока только заполняются.
+// box и dueAt ведут интервальные повторения (srs.js): новое слово впервые повторяем через день.
 const mongoose = require('mongoose');
 
 const { Schema } = mongoose;
@@ -15,6 +15,7 @@ const EngVocabSchema = new Schema(
     box: { type: Number, default: 0 },
     dueAt: { type: Date, default: Date.now },
     lastSeenAt: { type: Date, default: Date.now },
+    lastReviewedAt: { type: Date, default: null },
   },
   { timestamps: { createdAt: true, updatedAt: false }, collection: 'eng_vocab' }
 );

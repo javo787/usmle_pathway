@@ -78,6 +78,21 @@ function renderCard(a) {
 
 const renderReply = (a) => `💬 ${esc(a.reply)}`;
 
+// Серия и XP под ответом: «🔥 3 кун · ⭐ 125 (+10)» и, если было, праздничная строка.
+// progress: { stats, events, gainedXp } из store.recordPractice. Возвращает HTML для дописывания в конец сообщения.
+function progressFooter(progress) {
+  if (!progress || !progress.stats) return '';
+  const { stats, events = [], gainedXp = 0 } = progress;
+  const lines = [
+    texts.footer({ streak: stats.streak, xp: stats.xp, gained: gainedXp, freezes: stats.freezes }),
+  ];
+  for (const event of events) {
+    const line = texts.event(event);
+    if (line) lines.push(line);
+  }
+  return `\n\n<i>${lines.map(esc).join('\n')}</i>`;
+}
+
 function replyKeyboard(entryId, a) {
   const row = [];
   if (a.replyUz) row.push({ text: texts.buttons.translate, callback_data: `tr:${entryId}` });
@@ -88,8 +103,9 @@ function replyKeyboard(entryId, a) {
 /**
  * Превращает разбор в список сообщений: [{ text, html?, markup? }].
  * Сначала карточка с разбором, последним — ответ собеседника с кнопками: на него ей и отвечать дальше.
+ * progress (необязательно) дописывается в конец последнего сообщения.
  */
-function buildMessages(a, entryId) {
+function buildMessages(a, entryId, progress = null) {
   if (a.status === 'no_speech') return [{ text: texts.noSpeech }];
   if (a.status === 'unclear') return [{ text: texts.unclear }];
 
@@ -101,7 +117,10 @@ function buildMessages(a, entryId) {
     const markup = entryId ? replyKeyboard(entryId, a) : undefined;
     out.push({ text: renderReply(a), html: true, ...(markup ? { markup } : {}) });
   }
+
+  const footer = progressFooter(progress);
+  if (footer) out[out.length - 1].text += footer;
   return out;
 }
 
-module.exports = { renderCard, renderReply, replyKeyboard, buildMessages };
+module.exports = { renderCard, renderReply, replyKeyboard, progressFooter, buildMessages };
