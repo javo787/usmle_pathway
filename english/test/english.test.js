@@ -217,8 +217,19 @@ test('все тексты — кириллица; латиница только 
     texts.forgetAsk,
     texts.forgetDone,
     texts.forgetCancelled,
+    texts.progress(
+      { streak: 1, bestStreak: 2, freezes: 0, xp: 5, weekMessages: 3, vocab: { total: 1, learned: 0, due: 0 }, topMistakes: [] },
+      { weekly: true }
+    ),
+    ...Object.values(texts.nudge).flatMap((variants) => variants.map((make) => make({ streak: 7 }))),
+    texts.settings({ nudges: true, perDay: 2, mutedDate: '' }),
+    texts.settings({ nudges: false, perDay: 3, mutedDate: '2026-11-01' }),
+    texts.snoozed,
+    texts.muted3,
     ...Object.values(texts.card),
-    ...Object.values(texts.buttons),
+    ...Object.values(texts.buttons).filter((b) => typeof b === 'string'),
+    texts.buttons.perDay(2, true),
+    texts.buttons.perDay(3, false),
   ];
   for (const s of samples) {
     const stripped = s

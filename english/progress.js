@@ -18,6 +18,37 @@ function localDate(now, timeZone) {
   }).format(now);
 }
 
+const formatters = new Map();
+function partsFormatter(timeZone) {
+  if (!formatters.has(timeZone)) {
+    formatters.set(
+      timeZone,
+      new Intl.DateTimeFormat('en-CA', {
+        timeZone,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        hourCycle: 'h23',
+      })
+    );
+  }
+  return formatters.get(timeZone);
+}
+
+// Местная дата, минуты от полуночи и день недели (0 — воскресенье): для расписания напоминаний
+function localParts(now, timeZone) {
+  const get = {};
+  for (const part of partsFormatter(timeZone).formatToParts(now)) get[part.type] = part.value;
+  const date = `${get.year}-${get.month}-${get.day}`;
+  return {
+    date,
+    minutes: Number(get.hour) * 60 + Number(get.minute),
+    weekday: new Date(`${date}T00:00:00Z`).getUTCDay(),
+  };
+}
+
 // Сколько дней между двумя датами 'YYYY-MM-DD'
 function dayDiff(from, to) {
   return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY_MS);
@@ -85,6 +116,7 @@ const countsAsPractice = (analysis) => analysis.status === 'ok' || analysis.stat
 
 module.exports = {
   localDate,
+  localParts,
   dayDiff,
   applyPractice,
   currentStreak,
