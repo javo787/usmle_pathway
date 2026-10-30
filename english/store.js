@@ -7,6 +7,7 @@ const EngMistake = require('./models/EngMistake');
 const EngVocab = require('./models/EngVocab');
 const { applyPractice } = require('./progress');
 const { gradeCard, firstDueAt, isLearned, LEARNED_BOX } = require('./srs');
+const { ALL_SLOTS } = require('./nudges');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const idOf = (tgId) => String(tgId);
@@ -180,6 +181,39 @@ async function gradeWord(tgId, id, correct, now = new Date()) {
 
 const countWords = (tgId) => EngVocab.countDocuments({ tgId: idOf(tgId) });
 
+// ── напоминания и настройки ─────────────────────────────────────────────
+
+const getUser = (tgId) => EngUser.findOne({ tgId: idOf(tgId) }).lean();
+
+// Все, у кого напоминания не выключены (профиль без настроек — значит, включены по умолчанию)
+const listNudgeUsers = () => EngUser.find({ 'settings.nudges': { $ne: false } }).lean();
+
+const countDue = (tgId, now = new Date()) =>
+  EngVocab.countDocuments({ tgId: idOf(tgId), dueAt: { $lte: now } });
+
+const markNudged = (tgId, nudge) => EngUser.updateOne({ tgId: idOf(tgId) }, { $set: { nudge } });
+
+const markWeekly = (tgId, date) =>
+  EngUser.updateOne({ tgId: idOf(tgId) }, { $set: { 'weekly.lastDate': date } });
+
+// «Бугун бас»: отмечаем все слоты сегодняшнего дня как отправленные
+const snoozeToday = (tgId, date) =>
+  EngUser.updateOne({ tgId: idOf(tgId) }, { $set: { 'nudge.date': date, 'nudge.sentSlots': ALL_SLOTS } });
+
+// Меняет только разрешённые настройки. Возвращает обновлённый профиль.
+async function updateSettings(tgId, patch) {
+  const set = {};
+  if (typeof patch.nudges === 'boolean') set['settings.nudges'] = patch.nudges;
+  if ([1, 2, 3].includes(patch.perDay)) set['settings.perDay'] = patch.perDay;
+  if ('mutedUntil' in patch) set['settings.mutedUntil'] = patch.mutedUntil || null;
+  if (!Object.keys(set).length) return getUser(tgId);
+  return EngUser.findOneAndUpdate(
+    { tgId: idOf(tgId) },
+    { $set: set },
+    { upsert: true, new: true, setDefaultsOnInsert: true }
+  ).lean();
+}
+
 // ── сводка и удаление ───────────────────────────────────────────────────
 
 async function progressSummary(tgId, { now = new Date() } = {}) {
@@ -240,5 +274,12 @@ module.exports = {
   countWords,
   progressSummary,
   forgetAll,
+  getUser,
+  listNudgeUsers,
+  countDue,
+  markNudged,
+  markWeekly,
+  snoozeToday,
+  updateSettings,
   vocabOps,
 };

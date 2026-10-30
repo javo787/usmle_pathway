@@ -16,7 +16,7 @@ function createPicker(list, rnd = Math.random) {
 }
 
 function register(bot, ctx, guard) {
-  const pick = createPicker(prompts);
+  const pick = ctx.pickPrompt || createPicker(prompts);
   bot.onText(
     /^\/talk(?:@\w+)?\s*$/,
     guard.onlyAllowed(async (msg) => {

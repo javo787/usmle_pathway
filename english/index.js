@@ -20,7 +20,7 @@ function createDefaultAnalyze(cfg) {
  * (нет токена, токен совпал с основным ботом).
  * Из-за конфигурации не бросает: основной бот не должен падать.
  *
- * opts (для тестов): env, BotClass, store, analyze, fetchAudio.
+ * opts (для тестов): env, BotClass, store, analyze, fetchAudio, scheduler.
  */
 function startEnglishBot(opts = {}) {
   const env = opts.env || process.env;
@@ -60,6 +60,15 @@ function startEnglishBot(opts = {}) {
   });
 
   registerHandlers(bot, ctx);
+
+  // Напоминания. С подставным ботом (в тестах) планировщик не стартует, если его не передали явно.
+  const startJobs =
+    opts.scheduler !== undefined ? opts.scheduler : opts.BotClass ? false : require('./scheduler').startScheduler;
+  if (cfg.nudges && startJobs) {
+    startJobs(bot, ctx);
+    console.log('[english] напоминания включены');
+  }
+
   console.log(`[english] бот запущен (разрешённых: ${cfg.allowedIds.size})`);
   return bot;
 }

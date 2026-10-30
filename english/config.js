@@ -33,6 +33,7 @@ function loadEnglishConfig(env = process.env) {
     maxVoiceSec: intFromEnv(env.ENGLISH_MAX_VOICE_SEC, 120, 10, 600),
     entryTtlDays: intFromEnv(env.ENGLISH_ENTRY_TTL_DAYS, 30, 1, 365), // сколько хранить тексты разборов
     timezone: String(env.ENGLISH_TIMEZONE || 'Asia/Dushanbe').trim(), // граница дня для серии
+    nudges: String(env.ENGLISH_NUDGES || 'on').trim().toLowerCase() !== 'off', // ENGLISH_NUDGES=off выключает напоминания
     level: 'A2-B1', // стартовая оценка уровня; в PR-2 станет настройкой профиля
   };
 }

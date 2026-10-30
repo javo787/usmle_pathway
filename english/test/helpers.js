@@ -3,6 +3,7 @@
 const { startEnglishBot } = require('../index');
 const { applyPractice } = require('../progress');
 const { gradeCard, isLearned } = require('../srs');
+const { ALL_SLOTS } = require('../nudges');
 
 console.log = () => {};
 console.warn = () => {};
@@ -117,10 +118,11 @@ function sampleAnalysis(overrides = {}) {
 // Хранилище в памяти: те же методы, что в store.js, плюс журнал вызовов.
 // Серия и интервалы считаются настоящими чистыми функциями (progress.js, srs.js).
 function fakeStore(overrides = {}) {
-  const calls = { touch: [], saved: [], practice: [], graded: [], forgot: [] };
+  const calls = { touch: [], saved: [], practice: [], graded: [], forgot: [], nudged: [], weekly: [], snoozed: [], settings: [] };
   const entries = new Map();
   const words = new Map();
   const stats = new Map();
+  const users = new Map();
   let seq = 0;
   let wordSeq = 0;
   const emptyStats = () => ({ streak: 0, bestStreak: 0, freezes: 0, xp: 0, lastPracticeDate: '' });
@@ -130,6 +132,14 @@ function fakeStore(overrides = {}) {
     calls,
     words,
     stats,
+    users,
+    // помощник для тестов: профиль с настройками, серией и состоянием напоминаний
+    addUser(tgId, doc = {}) {
+      const id = String(tgId);
+      users.set(id, { tgId: id, createdAt: new Date('2026-01-01T00:00:00Z'), ...doc });
+      if (doc.stats) stats.set(id, doc.stats);
+      return users.get(id);
+    },
     // помощник для тестов: добавляет слово (по умолчанию уже пора повторять)
     addWord(tgId, partial = {}) {
       const id = String(++wordSeq).padStart(24, 'b'); // 24 hex-символа, как ObjectId
@@ -195,6 +205,39 @@ function fakeStore(overrides = {}) {
     }),
     forgetAll: async (tgId) => {
       calls.forgot.push(String(tgId));
+    },
+    getUser: async (tgId) => {
+      const u = users.get(String(tgId));
+      return u ? { ...u, stats: stats.get(String(tgId)) || u.stats } : null;
+    },
+    listNudgeUsers: async () =>
+      [...users.values()]
+        .filter((u) => !u.settings || u.settings.nudges !== false)
+        .map((u) => ({ ...u, stats: stats.get(u.tgId) || u.stats })),
+    countDue: async (tgId, now) =>
+      [...words.values()].filter((w) => w.tgId === String(tgId) && w.dueAt <= now).length,
+    markNudged: async (tgId, nudge) => {
+      calls.nudged.push({ tgId: String(tgId), nudge });
+      const u = users.get(String(tgId));
+      if (u) u.nudge = nudge;
+    },
+    markWeekly: async (tgId, date) => {
+      calls.weekly.push({ tgId: String(tgId), date });
+      const u = users.get(String(tgId));
+      if (u) u.weekly = { lastDate: date };
+    },
+    snoozeToday: async (tgId, date) => {
+      calls.snoozed.push({ tgId: String(tgId), date });
+      const u = users.get(String(tgId));
+      if (u) u.nudge = { ...(u.nudge || {}), date, sentSlots: ALL_SLOTS };
+    },
+    updateSettings: async (tgId, patch) => {
+      calls.settings.push({ tgId: String(tgId), patch });
+      const id = String(tgId);
+      const u = users.get(id) || { tgId: id, createdAt: new Date() };
+      u.settings = { ...(u.settings || {}), ...patch };
+      users.set(id, u);
+      return { ...u, stats: stats.get(id) || u.stats };
     },
     ...overrides,
   };

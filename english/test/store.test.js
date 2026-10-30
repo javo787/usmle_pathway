@@ -10,6 +10,7 @@ const EngEntry = require('../models/EngEntry');
 const EngMistake = require('../models/EngMistake');
 const EngVocab = require('../models/EngVocab');
 const store = require('../store');
+const { ALL_SLOTS } = require('../nudges');
 
 const DAY = 24 * 60 * 60 * 1000;
 const NOW = new Date('2026-10-28T12:00:00Z');
@@ -246,4 +247,53 @@ test('forgetAll: удаляет разборы, ошибки, слова и пр
   ];
   await store.forgetAll(111);
   for (const calls of del) assert.deepEqual(calls[0][0], { tgId: '111' });
+});
+
+// ── напоминания и настройки ─────────────────────────────────────────────
+
+test('getUser, listNudgeUsers и countDue: какие фильтры уходят в базу', async (t) => {
+  const one = stub(t, EngUser, 'findOne', () => query({ tgId: '111' }));
+  assert.deepEqual(await store.getUser(111), { tgId: '111' });
+  assert.deepEqual(one[0][0], { tgId: '111' });
+
+  const many = stub(t, EngUser, 'find', () => query([{ tgId: '1' }, { tgId: '2' }]));
+  assert.equal((await store.listNudgeUsers()).length, 2);
+  assert.deepEqual(many[0][0], { 'settings.nudges': { $ne: false } }, 'профиль без настроек считается включённым');
+
+  const due = stub(t, EngVocab, 'countDocuments', () => Promise.resolve(4));
+  assert.equal(await store.countDue(111, NOW), 4);
+  assert.deepEqual(due[0][0], { tgId: '111', dueAt: { $lte: NOW } });
+});
+
+test('markNudged, markWeekly, snoozeToday: что именно записывается', async (t) => {
+  const updates = stub(t, EngUser, 'updateOne', () => Promise.resolve({}));
+  const nudge = { date: '2026-10-28', sentSlots: ['11:00'], lastAt: NOW, lastType: 'talk', lastTemplate: 'talk:0' };
+
+  await store.markNudged(111, nudge);
+  await store.markWeekly(111, '2026-10-25');
+  await store.snoozeToday(111, '2026-10-28');
+
+  assert.deepEqual(updates[0], [{ tgId: '111' }, { $set: { nudge } }]);
+  assert.deepEqual(updates[1], [{ tgId: '111' }, { $set: { 'weekly.lastDate': '2026-10-25' } }]);
+  assert.deepEqual(updates[2], [{ tgId: '111' }, { $set: { 'nudge.date': '2026-10-28', 'nudge.sentSlots': ALL_SLOTS } }]);
+});
+
+test('updateSettings: только разрешённые поля, upsert, пустой патч ничего не пишет', async (t) => {
+  const updates = stub(t, EngUser, 'findOneAndUpdate', () => query({ settings: { nudges: false } }));
+  const reads = stub(t, EngUser, 'findOne', () => query({ tgId: '111' }));
+  const until = new Date('2026-11-01T00:00:00Z');
+
+  const result = await store.updateSettings(111, { nudges: false, perDay: 3, mutedUntil: until, tgId: 'hack', xp: 9999 });
+  assert.deepEqual(result, { settings: { nudges: false } });
+  const [filter, update, options] = updates[0];
+  assert.deepEqual(filter, { tgId: '111' });
+  assert.deepEqual(update.$set, { 'settings.nudges': false, 'settings.perDay': 3, 'settings.mutedUntil': until });
+  assert.deepEqual(options, { upsert: true, new: true, setDefaultsOnInsert: true });
+
+  await store.updateSettings(111, { mutedUntil: null });
+  assert.deepEqual(updates[1][1].$set, { 'settings.mutedUntil': null });
+
+  await store.updateSettings(111, { perDay: 7, nudges: 'yes' }); // неверные значения отбрасываются
+  assert.equal(updates.length, 2, 'ничего допустимого — запись не делается');
+  assert.equal(reads.length, 1, 'вместо записи читаем профиль');
 });
