@@ -3,7 +3,7 @@ const texts = require('../texts');
 const createPractice = require('./practice');
 
 // У этих команд свои обработчики — общий их не трогает.
-const KNOWN_COMMAND = /^\/(start|help|id|talk|words|progress|forget|settings)(?:@\w+)?(?:\s|$)/;
+const KNOWN_COMMAND = /^\/(start|help|id|talk|words|progress|forget|settings|memory)(?:@\w+)?(?:\s|$)/;
 
 module.exports = (bot, ctx, guard) => {
   const practice = createPractice(bot, ctx);

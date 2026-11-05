@@ -8,6 +8,7 @@ const EngVocab = require('./models/EngVocab');
 const { applyPractice } = require('./progress');
 const { gradeCard, firstDueAt, isLearned, LEARNED_BOX } = require('./srs');
 const { ALL_SLOTS } = require('./nudges');
+const { dedupeFacts, MAX_FACTS } = require('./memory');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const idOf = (tgId) => String(tgId);
@@ -214,6 +215,49 @@ async function updateSettings(tgId, patch) {
   ).lean();
 }
 
+// ── память ──────────────────────────────────────────────────────────────
+
+// Добавляет новые факты (без повторов известных). Хранится не больше MAX_FACTS последних. Возвращает, сколько добавлено.
+async function addFacts(tgId, facts, now = new Date()) {
+  if (!facts || !facts.length) return 0;
+  const id = idOf(tgId);
+  const user = await EngUser.findOne({ tgId: id }).select('facts').lean();
+  const fresh = dedupeFacts(facts, (user && user.facts) || []);
+  if (!fresh.length) return 0;
+  await EngUser.updateOne(
+    { tgId: id },
+    { $push: { facts: { $each: fresh.map((f) => ({ ...f, createdAt: now })), $slice: -MAX_FACTS } } },
+    { upsert: true, setDefaultsOnInsert: true }
+  );
+  return fresh.length;
+}
+
+// Тексты последних фактов, новые первыми: идут в промпт, чтобы ответ учитывал сказанное раньше
+async function recentFacts(tgId, limit = 8) {
+  const user = await EngUser.findOne({ tgId: idOf(tgId) }).select('facts').lean();
+  return ((user && user.facts) || []).slice(-limit).reverse().map((f) => f.text);
+}
+
+// Для /memory: [{ id, text, kind }], новые первыми
+async function listFacts(tgId, limit = 10) {
+  const user = await EngUser.findOne({ tgId: idOf(tgId) }).select('facts').lean();
+  return ((user && user.facts) || [])
+    .slice(-limit)
+    .reverse()
+    .map((f) => ({ id: String(f._id), text: f.text, kind: f.kind }));
+}
+
+async function deleteFact(tgId, factId) {
+  if (!isId(factId)) return;
+  await EngUser.updateOne({ tgId: idOf(tgId) }, { $pull: { facts: { _id: factId } } });
+}
+
+const clearFacts = (tgId) => EngUser.updateOne({ tgId: idOf(tgId) }, { $set: { facts: [] } });
+
+// «Как прошло?» уже спросили: отметка до отправки, чтобы не спросить дважды
+const markFactAsked = (tgId, factId, now = new Date()) =>
+  EngUser.updateOne({ tgId: idOf(tgId), 'facts._id': factId }, { $set: { 'facts.$.askedAt': now } });
+
 // ── сводка и удаление ───────────────────────────────────────────────────
 
 async function progressSummary(tgId, { now = new Date() } = {}) {
@@ -281,5 +325,11 @@ module.exports = {
   markWeekly,
   snoozeToday,
   updateSettings,
+  addFacts,
+  recentFacts,
+  listFacts,
+  deleteFact,
+  clearFacts,
+  markFactAsked,
   vocabOps,
 };

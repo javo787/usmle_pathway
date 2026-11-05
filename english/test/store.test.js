@@ -297,3 +297,77 @@ test('updateSettings: только разрешённые поля, upsert, пу
   assert.equal(updates.length, 2, 'ничего допустимого — запись не делается');
   assert.equal(reads.length, 1, 'вместо записи читаем профиль');
 });
+
+// ── память ──────────────────────────────────────────────────────────────
+
+test('addFacts: новое добавляется без повторов известного, хранится не больше 30 последних, профиль создаётся при необходимости', async (t) => {
+  const reads = stub(t, EngUser, 'findOne', () => query({ facts: [{ text: 'Likes K-pop' }] }));
+  const updates = stub(t, EngUser, 'updateOne', () => Promise.resolve({}));
+  const fresh = [
+    { text: 'Likes K-pop music', kind: 'interest', followUpDate: '' }, // то же, что уже известно
+    { text: 'Plays volleyball', kind: 'interest', followUpDate: '' },
+  ];
+
+  assert.equal(await store.addFacts(111, fresh, NOW), 1);
+  assert.deepEqual(reads[0][0], { tgId: '111' });
+  const [filter, update, options] = updates[0];
+  assert.deepEqual(filter, { tgId: '111' });
+  assert.deepEqual(update.$push.facts.$each, [{ text: 'Plays volleyball', kind: 'interest', followUpDate: '', createdAt: NOW }]);
+  assert.equal(update.$push.facts.$slice, -30);
+  assert.deepEqual(options, { upsert: true, setDefaultsOnInsert: true });
+});
+
+test('addFacts: пустой список и одни повторы базу не трогают', async (t) => {
+  const reads = stub(t, EngUser, 'findOne', () => query({ facts: [{ text: 'Likes K-pop' }] }));
+  const updates = stub(t, EngUser, 'updateOne', () => Promise.resolve({}));
+
+  assert.equal(await store.addFacts(111, []), 0);
+  assert.equal(await store.addFacts(111, undefined), 0);
+  assert.equal(reads.length, 0, 'пустой список — даже читать не нужно');
+
+  assert.equal(await store.addFacts(111, [{ text: 'Likes K-pop', kind: 'interest', followUpDate: '' }]), 0);
+  assert.equal(updates.length, 0);
+});
+
+test('addFacts: у человека ещё нет профиля — факты всё равно записываются', async (t) => {
+  stub(t, EngUser, 'findOne', () => query(null));
+  const updates = stub(t, EngUser, 'updateOne', () => Promise.resolve({}));
+  assert.equal(await store.addFacts(7, [{ text: 'Plays chess', kind: 'interest', followUpDate: '' }], NOW), 1);
+  assert.equal(updates.length, 1);
+});
+
+test('recentFacts и listFacts: новые первыми, с ограничением; id становится строкой', async (t) => {
+  const facts = ['a', 'b', 'c'].map((text, i) => ({ _id: `${i + 1}`.repeat(24), text, kind: 'interest' }));
+  stub(t, EngUser, 'findOne', () => query({ facts }));
+
+  assert.deepEqual(await store.recentFacts(111, 2), ['c', 'b']);
+  assert.deepEqual(await store.listFacts(111, 10), [
+    { id: '3'.repeat(24), text: 'c', kind: 'interest' },
+    { id: '2'.repeat(24), text: 'b', kind: 'interest' },
+    { id: '1'.repeat(24), text: 'a', kind: 'interest' },
+  ]);
+  assert.equal((await store.listFacts(111, 1)).length, 1);
+});
+
+test('recentFacts и listFacts: нет профиля или фактов — пустой список', async (t) => {
+  stub(t, EngUser, 'findOne', () => query(null));
+  assert.deepEqual(await store.recentFacts(1), []);
+  assert.deepEqual(await store.listFacts(1), []);
+});
+
+test('deleteFact: убирает один факт из профиля именно этого человека; мусорный id базу не трогает', async (t) => {
+  const updates = stub(t, EngUser, 'updateOne', () => Promise.resolve({}));
+  await store.deleteFact(111, 'not-an-id');
+  assert.equal(updates.length, 0);
+
+  await store.deleteFact(111, OID);
+  assert.deepEqual(updates[0], [{ tgId: '111' }, { $pull: { facts: { _id: OID } } }]);
+});
+
+test('clearFacts и markFactAsked: что именно записывается', async (t) => {
+  const updates = stub(t, EngUser, 'updateOne', () => Promise.resolve({}));
+  await store.clearFacts(111);
+  await store.markFactAsked(111, OID, NOW);
+  assert.deepEqual(updates[0], [{ tgId: '111' }, { $set: { facts: [] } }]);
+  assert.deepEqual(updates[1], [{ tgId: '111', 'facts._id': OID }, { $set: { 'facts.$.askedAt': NOW } }]);
+});

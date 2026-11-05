@@ -16,6 +16,7 @@ module.exports = function registerHandlers(bot, ctx) {
   require('./stats')(bot, ctx, guard);
   require('./forget')(bot, ctx, guard);
   require('./settings')(bot, ctx, guard);
+  require('./memory')(bot, ctx, guard);
   require('./replyButtons')(bot, ctx, guard);
   require('./callback')(bot, ctx, guard); // диспетчер кнопок: после модулей, которые ими пользуются
   require('./message')(bot, ctx, guard); // последним: ловит всё, что не команда

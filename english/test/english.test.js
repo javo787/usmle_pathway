@@ -226,6 +226,9 @@ test('все тексты — кириллица; латиница только 
     texts.settings({ nudges: false, perDay: 3, mutedDate: '2026-11-01' }),
     texts.snoozed,
     texts.muted3,
+    texts.memoryEmpty,
+    texts.memory([{ kind: 'interest', text: 'Тест' }, { kind: 'plan', text: 'Тест' }, { kind: 'detail', text: 'Тест' }]),
+    texts.buttons.memoryDelete(3),
     ...Object.values(texts.card),
     ...Object.values(texts.buttons).filter((b) => typeof b === 'string'),
     texts.buttons.perDay(2, true),
@@ -266,6 +269,12 @@ test('модели: коллекции, значения по умолчанию
   assert.equal(u.level, 'A2-B1');
   assert.equal(u.validateSync(), undefined);
   assert.ok(new EngUser({}).validateSync().errors.tgId);
+  assert.deepEqual([...u.facts], [], 'память по умолчанию пуста');
+  const withFact = new EngUser({ tgId: '1', facts: [{ text: 'Likes K-pop' }] });
+  assert.equal(withFact.facts[0].kind, 'detail');
+  assert.equal(withFact.facts[0].askedAt, null);
+  assert.equal(withFact.validateSync(), undefined);
+  assert.ok(new EngUser({ tgId: '1', facts: [{ text: 'x', kind: 'secret' }] }).validateSync().errors['facts.0.kind']);
 
   const e = new EngEntry({ tgId: '1', kind: 'voice' });
   assert.equal(EngEntry.collection.name, 'eng_entries');

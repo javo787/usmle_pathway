@@ -4,6 +4,7 @@ const cron = require('node-cron');
 const texts = require('./texts');
 const { sendHtml } = require('./send');
 const { currentStreak } = require('./progress');
+const { followUpsDue } = require('./memory');
 const { planNudge, pickType, planWeekly, pickTemplate, buildNudge, nextNudgeState } = require('./nudges');
 
 // Telegram отвечает так, когда человек закрыл бота или удалил аккаунт: дальше писать бессмысленно.
@@ -34,16 +35,20 @@ async function sendNudge({ bot, ctx, user, tgId, plan, now, rnd }) {
   const streak = currentStreak(user.stats, plan.date);
   const dueCount = await store.countDue(tgId, now);
 
-  let type = pickType(plan, { dueCount, streak });
+  const due = followUpsDue(user.facts, plan.date)[0];
+  const followUp = due ? { id: String(due._id), text: due.text } : null;
+
+  let type = pickType(plan, { dueCount, streak, followUp });
   const card = type === 'review' ? (await store.dueWords(tgId, now, 1))[0] : null;
   if (type === 'review' && !card) type = 'talk'; // слово успели повторить: вместо него вопрос
 
   const key = pickTemplate(type, user.nudge && user.nudge.lastTemplate, rnd);
   // Отметка до отправки: при сбое между двумя шагами лучше пропустить напоминание, чем прислать дважды
   await store.markNudged(tgId, nextNudgeState(user, plan, type, key, now));
+  if (type === 'followup') await store.markFactAsked(tgId, followUp.id, now);
 
   const prompt = type === 'talk' ? ctx.pickPrompt(tgId) : null;
-  const message = buildNudge({ type, key, streak, card, prompt });
+  const message = buildNudge({ type, key, streak, card, prompt, fact: followUp && followUp.text });
   await sendHtml(bot, tgId, message.text, { reply_markup: message.markup });
   console.log(`[english] ping tg=${tgId} type=${type} slot=${plan.slot}`);
 }

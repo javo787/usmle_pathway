@@ -38,6 +38,12 @@ REPLY (reply_en and reply_uz)
 - Playful and human, never preachy. At most one emoji. Do not put corrections in the reply.
 - reply_uz is a natural, faithful Uzbek translation of reply_en.
 
+MEMORY (facts)
+- Note up to 2 NEW facts about her that make future conversations more personal: hobbies, favorite things, upcoming plans or events (for example "Likes K-pop", "Has an English exam on Friday"). Usually return an empty array.
+- Short neutral English phrases. No names of people, no places or addresses. NEVER store anything about health, feelings or mood, religion, politics, money, relationships, family matters, appearance or personal identifiers. When in doubt, leave it out.
+- For a plan with a date, put the day AFTER the event in follow_up_date (YYYY-MM-DD), resolving words like "tomorrow" or "on Friday" from the date given in the context. Never repeat a fact you already know.
+- Use what you already know naturally in the reply: at most one detail, never list facts back to her.
+
 LANGUAGE RULES
 - The fields praise_uz, why_uz, tip_uz, reply_uz and the vocab field "uz": Uzbek in CYRILLIC script (never Latin), simple natural sentences, informal "сен" form. Put English examples inside «guillemets».
 - English fields are plain English: no markdown, no HTML.
@@ -53,9 +59,26 @@ function formatHistory(history) {
   return `Recent conversation (oldest first, context only):\n${lines.join('\n')}`;
 }
 
+// Контекст для модели: сегодняшняя дата (чтобы «завтра» превращалось в дату), что уже известно о ней, недавний разговор
+function formatContext({ history, today, facts }) {
+  const blocks = [];
+  if (today) {
+    const weekday = new Date(`${today}T00:00:00Z`).toLocaleDateString('en-US', { weekday: 'long', timeZone: 'UTC' });
+    blocks.push(`Today is ${weekday}, ${today} (her local date).`);
+  }
+  const known = (Array.isArray(facts) ? facts : []).slice(0, 8);
+  if (known.length) {
+    const lines = known.map((fact) => `- ${clip(fact, 100)}`).join('\n');
+    blocks.push(`What you already know about her (use at most one detail naturally, never list them back):\n${lines}`);
+  }
+  const conversation = formatHistory(history);
+  if (conversation) blocks.push(conversation);
+  return blocks.join('\n\n');
+}
+
 // audio: { base64, mimeType } для голосовых; text — для набранных сообщений.
-function buildUserParts({ kind, text, audio, history }) {
-  const context = formatHistory(history);
+function buildUserParts({ kind, text, audio, history, today, facts }) {
+  const context = formatContext({ history, today, facts });
   if (kind === 'voice') {
     const head = [context, 'The learner just sent the voice message attached below. Analyse it.']
       .filter(Boolean)

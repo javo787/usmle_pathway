@@ -1,6 +1,7 @@
 // english/ai/schema.js — форма ответа Gemini (structured output).
 // Порядок полей важен: сначала дословная расшифровка и разбор, ответ собеседника — последним.
 const { SchemaType } = require('@google/generative-ai');
+const { FACT_KINDS } = require('../memory');
 
 const STATUSES = ['ok', 'no_speech', 'not_english', 'unclear'];
 const LEVELS = ['A1', 'A2', 'B1', 'B2'];
@@ -78,6 +79,19 @@ const responseSchema = object({
       example: str('Short English example, max 12 words, about HER topic'),
     }),
     '3 to 6 useful B1-B2 items related to what she talked about; not words she already used'
+  ),
+  facts: list(
+    object({
+      text: str(
+        'A short neutral note about HER in English, max 12 words, e.g. "Likes K-pop" or "Has an English exam on Friday". ' +
+          'No names of people, no places, nothing about health, feelings, religion, politics, money, relationships or family.'
+      ),
+      kind: oneOf(FACT_KINDS, 'interest = hobby or favorite thing; plan = upcoming event; detail = other harmless detail'),
+      follow_up_date: str(
+        'Only for a plan with a date: the day AFTER the event as YYYY-MM-DD (resolve "tomorrow", "on Friday" from the date in the context). Otherwise empty.'
+      ),
+    }),
+    'At most 2 NEW facts she revealed in this message that make future conversations more personal. Usually empty. Never repeat a known fact.'
   ),
   bridge_en: str(
     'Only for not_english: the natural English version of what she wanted to say. Otherwise empty.'
