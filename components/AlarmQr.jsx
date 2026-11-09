@@ -1,12 +1,10 @@
 'use client';
 import React from 'react';
-import { QRCodeSVG } from 'qrcode.react';
 import { AlarmClock } from 'lucide-react';
 
-// Статик QR: будильник приложениесига (масалан Alarmy) бир марта шу кодни
-// рўйхатдан ўтказасиз — кейин будильник фақат шу QR скан қилинганда ўчади.
-export const ALARM_QR_VALUE = 'USMLE-PATHWAY-WAKEUP';
-
+// Статик QR (public/alarm-qr.svg, мазмуни: USMLE-PATHWAY-WAKEUP).
+// Будильник приложениесига (масалан Alarmy) бир марта шу кодни рўйхатдан
+// ўтказасиз — кейин будильник фақат шу QR скан қилинганда ўчади.
 export default function AlarmQr({ onClose }) {
   return (
     <div
@@ -23,7 +21,8 @@ export default function AlarmQr({ onClose }) {
         <p className="text-xs text-slate-400 mb-5">Будильникни ўчириш учун шу кодни скан қилинг</p>
 
         <div className="bg-white rounded-2xl p-3 inline-block mb-5">
-          <QRCodeSVG value={ALARM_QR_VALUE} size={220} level="M" bgColor="#ffffff" fgColor="#000000" marginSize={1} />
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/alarm-qr.svg" alt="Будильник QR" width={220} height={220} />
         </div>
 
         <button
