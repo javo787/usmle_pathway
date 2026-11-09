@@ -17,6 +17,7 @@ import Settings from '@/components/Settings';
 import StatsDashboard from '@/components/StatsDashboard';
 import CalendarView from '@/components/CalendarView';
 import DailyFocusLock from '@/components/DailyFocusLock';
+import AlarmQr from '@/components/AlarmQr';
 import MoneyWidget from '@/components/MoneyWidget';
 import MoneyManager from '@/components/MoneyManager';
 
@@ -90,6 +91,7 @@ export default function Home() {
   const [isPlanLocked, setIsPlanLocked] = useState(false);
   const [syncStatus, setSyncStatus] = useState('idle');
   const [isLoading, setIsLoading] = useState(true);
+  const [showAlarmQr, setShowAlarmQr] = useState(false);
 
   const [settings, setSettings] = useState({
     enableNotifications: false,
@@ -235,6 +237,20 @@ export default function Home() {
     setScore(s);
     setMode(m);
   }, [data, goals]);
+
+  // ── БУДИЛЬНИК QR: куннинг биринчи кириши, режа тайёр бўлгандан кейин ──
+  useEffect(() => {
+    if (status !== 'authenticated' || isLoading || isPlanLocked) return;
+    if (data.date !== TODAY()) return;
+    try {
+      if (!localStorage.getItem(`alarm_qr_seen_${data.date}`)) setShowAlarmQr(true);
+    } catch {}
+  }, [status, isLoading, isPlanLocked, data.date]);
+
+  const closeAlarmQr = () => {
+    try { localStorage.setItem(`alarm_qr_seen_${TODAY()}`, '1'); } catch {}
+    setShowAlarmQr(false);
+  };
 
   const currentTheme = themes[mode];
   const updateSection = (section, value) => setData(prev => ({ ...prev, [section]: value }));
@@ -521,6 +537,8 @@ export default function Home() {
 
       {showPodcast && <SmartPodcast onClose={() => setShowPodcast(false)} data={data} score={score}/>}
       <button onClick={() => setShowPodcast(true)} className="fixed bottom-24 left-5 bg-indigo-600 hover:bg-indigo-500 text-white p-3 rounded-full shadow-xl z-40"><Headphones size={24}/></button>
+
+      {showAlarmQr && <AlarmQr onClose={closeAlarmQr}/>}
 
       {/* ҚАЗО MODAL */}
       {showQazoModal && (
