@@ -1,8 +1,10 @@
 'use client';
 import React, { useState } from 'react';
-import { Settings as IconSettings, Download, Upload, Target, Gift, AlertTriangle, Server } from 'lucide-react';
+import { Settings as IconSettings, Download, Upload, Target, Gift, AlertTriangle, Server, AlarmClock } from 'lucide-react';
+import AlarmQr from '@/components/AlarmQr';
 
 export default function Settings({ settings, updateSettings, goals, updateGoals, theme }) {
+  const [showQr, setShowQr] = useState(false);
 
   const handleExport = () => {
     const allData = {};
@@ -138,6 +140,19 @@ export default function Settings({ settings, updateSettings, goals, updateGoals,
         ))}
       </div>
 
+      {/* Будильник QR */}
+      <div className="mb-6">
+        <h3 className={`text-sm font-bold mb-3 flex items-center gap-2 ${theme.text}`}>
+          <AlarmClock size={14} /> Будильник
+        </h3>
+        <button
+          onClick={() => setShowQr(true)}
+          className={`w-full py-3 rounded-xl text-xs font-bold flex items-center justify-center gap-2 ${theme.button}`}
+        >
+          <AlarmClock size={14} /> QR кодни кўрсатиш
+        </button>
+      </div>
+
       {/* Экспорт / Импорт */}
       <div className="mb-4">
         <h3 className={`text-sm font-bold mb-3 flex items-center gap-2 ${theme.text}`}>
@@ -156,6 +171,8 @@ export default function Settings({ settings, updateSettings, goals, updateGoals,
           </label>
         </div>
       </div>
+
+      {showQr && <AlarmQr onClose={() => setShowQr(false)} />}
 
       {/* Стратегия эслатма */}
       <div className="p-4 rounded-xl bg-blue-500/5 border border-blue-500/20">
