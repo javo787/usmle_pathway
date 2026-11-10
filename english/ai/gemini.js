@@ -52,7 +52,7 @@ function createJsonGenerator({ apiKey, model, timeoutMs = DEFAULT_TIMEOUT_MS, cl
   ];
   let mode = 0;
 
-  return async function generateJson(request) {
+  async function generateJson(request) {
     for (;;) {
       try {
         return await call(modes[mode](request));
@@ -62,7 +62,10 @@ function createJsonGenerator({ apiKey, model, timeoutMs = DEFAULT_TIMEOUT_MS, cl
         console.warn(`[english] API отклонил схему ответа, перехожу на упрощённый режим ${mode}`);
       }
     }
-  };
+  }
+  // 0 — полная схема, 1 — без propertyOrdering, 2 — схема текстом (для диагностики: npm run english:doctor)
+  generateJson.getMode = () => mode;
+  return generateJson;
 }
 
 module.exports = { createJsonGenerator, isSchemaRejection, AnalyzeError };
