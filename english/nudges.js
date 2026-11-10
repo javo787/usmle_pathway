@@ -57,11 +57,12 @@ function planNudge({ user, now, tz }) {
   return { date, slot, silence, isLastSlot: slot === slots[slots.length - 1] };
 }
 
-// О чём напомнить: после паузы — «скучаю»; вечером при живой серии — спасти серию;
-// иначе слово на повторение (если есть) или вопрос для разговора.
-function pickType(plan, { dueCount = 0, streak = 0 } = {}) {
+// О чём напомнить: после паузы — «скучаю»; вечером при живой серии — спасти серию (это горит сегодня);
+// затем «как прошло?» про её план (может подождать до завтра); иначе слово на повторение или вопрос для разговора.
+function pickType(plan, { dueCount = 0, streak = 0, followUp = null } = {}) {
   if (plan.silence >= 3) return 'comeback';
   if (plan.isLastSlot && streak >= 2) return 'streak';
+  if (followUp) return 'followup';
   return dueCount > 0 ? 'review' : 'talk';
 }
 
@@ -96,9 +97,9 @@ const button = (text, data) => ({ text, callback_data: data });
  * review: само слово как вопрос; talk: вопрос для разговора; streak и comeback — короткое сообщение.
  * Кнопки: «Бугун бас» (больше сегодня не писать), «3 кун жим» (пауза), «Савол бер» (вопрос сейчас).
  */
-function buildNudge({ type, key, streak = 0, card = null, prompt = null }) {
+function buildNudge({ type, key, streak = 0, card = null, prompt = null, fact = null }) {
   const index = Number(key.split(':')[1]) || 0;
-  const intro = texts.nudge[type][index]({ streak });
+  const intro = texts.nudge[type][index]({ streak, fact });
   const snooze = button(texts.buttons.snooze, 'nd:snooze');
 
   if (type === 'review') {
@@ -110,6 +111,9 @@ function buildNudge({ type, key, streak = 0, card = null, prompt = null }) {
   }
   if (type === 'talk') {
     return { text: `${intro}\n\n${texts.talk(prompt)}`, markup: { inline_keyboard: [[snooze]] } };
+  }
+  if (type === 'followup') {
+    return { text: intro, markup: { inline_keyboard: [[snooze]] } };
   }
   if (type === 'streak') {
     return { text: intro, markup: { inline_keyboard: [[button(texts.buttons.askQuestion, 'nd:talk'), snooze]] } };

@@ -251,3 +251,26 @@ test('состояние после отправки: слоты накапли�
   assert.deepEqual(nextDay.sentSlots, ['11:00']);
   assert.equal(nextDay.date, shift(TODAY, 1));
 });
+
+// ── «как прошло?» ───────────────────────────────────────────────────────
+
+test('тип: «как прошло?» после слов и вопросов, но не вместо «скучаю» и не вместо горящей серии вечером', () => {
+  const followUp = { id: 'f1', text: 'Has an English exam on Friday' };
+  const first = { silence: 1, isLastSlot: false };
+  const last = { silence: 1, isLastSlot: true };
+
+  assert.equal(pickType(first, { dueCount: 5, streak: 3, followUp }), 'followup', 'утром личное важнее слов');
+  assert.equal(pickType(last, { dueCount: 0, streak: 0, followUp }), 'followup');
+  assert.equal(pickType(last, { dueCount: 5, streak: 3, followUp }), 'streak', 'серия горит сегодня, вопрос подождёт до завтра');
+  assert.equal(pickType({ silence: 4, isLastSlot: false }, { followUp }), 'comeback');
+  assert.equal(pickType(first, { dueCount: 5 }), 'review');
+});
+
+test('напоминание «как прошло?»: факт в кавычках и экранирован, кнопка «бугун бас»', () => {
+  for (let i = 0; i < texts.nudge.followup.length; i++) {
+    const { text, markup } = buildNudge({ type: 'followup', key: `followup:${i}`, fact: 'Has an <b>exam</b> & a test' });
+    assert.equal(text, texts.nudge.followup[i]({ fact: 'Has an <b>exam</b> & a test' }));
+    assert.ok(text.includes('«Has an &lt;b&gt;exam&lt;/b&gt; &amp; a test»'));
+    assert.deepEqual(markup.inline_keyboard.flat().map((b) => b.callback_data), ['nd:snooze']);
+  }
+});

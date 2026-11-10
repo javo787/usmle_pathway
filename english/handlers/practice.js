@@ -75,11 +75,14 @@ function createPractice(bot, ctx) {
 
       const audio = kind === 'voice' ? await ctx.fetchAudio(bot, msg.voice.file_id) : null;
       const history = await soft(() => store.recentContext(tgId, 4), []);
+      const facts = await soft(() => store.recentFacts(tgId, 8), []);
       const { analysis, meta } = await ctx.analyze({
         kind,
         text: msg.text,
         audio,
         history,
+        facts,
+        today: localDate(new Date(), cfg.timezone),
         level: cfg.level,
       });
       const entryId = await soft(
@@ -92,6 +95,9 @@ function createPractice(bot, ctx) {
           }),
         null
       );
+
+      // Новые факты о ней (хобби, планы): без чувствительного, она видит и удаляет их через /memory
+      if (analysis.facts && analysis.facts.length) await soft(() => store.addFacts(tgId, analysis.facts), 0);
 
       // Серия и XP: только за настоящую практику (не за тишину и неразборчивое)
       const progress = countsAsPractice(analysis)

@@ -32,6 +32,17 @@ const EngUserSchema = new mongoose.Schema(
     weekly: {
       lastDate: { type: String, default: '' }, // когда последний раз отправлен недельный отчёт
     },
+    // Память: безобидные факты из разговора (ai/schema.js → facts, memory.js фильтрует чувствительное).
+    // Она видит и удаляет их через /memory; /forget стирает вместе с профилем.
+    facts: [
+      {
+        text: { type: String, required: true },
+        kind: { type: String, enum: ['interest', 'plan', 'detail'], default: 'detail' },
+        followUpDate: { type: String, default: '' }, // для планов: день, с которого можно спросить «как прошло?»
+        askedAt: { type: Date, default: null },
+        createdAt: { type: Date, default: Date.now },
+      },
+    ],
   },
   { timestamps: true, collection: 'eng_users' }
 );

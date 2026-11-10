@@ -290,3 +290,45 @@ test('выбор вопроса: никогда не один и тот же п�
   assert.equal(single('1').id, 'only');
   assert.equal(single('1').id, 'only');
 });
+
+// ── память о ней ────────────────────────────────────────────────────────
+
+const { localDate } = require('../progress');
+
+test('известные факты и сегодняшняя дата уходят в разбор', async () => {
+  const { bot, store, analyzeCalls } = boot();
+  store.addUser(IDS.allowed, { facts: [{ _id: 'c'.repeat(24), text: 'Likes K-pop', kind: 'interest' }] });
+  await bot.receive(msg(IDS.allowed, 'hello'));
+  assert.deepEqual(analyzeCalls[0].facts, ['Likes K-pop']);
+  assert.equal(analyzeCalls[0].today, localDate(new Date(), 'Asia/Dushanbe'));
+});
+
+test('новые факты из разбора сохраняются', async () => {
+  const facts = [{ text: 'Plays volleyball', kind: 'interest', followUpDate: '' }];
+  const { bot, store } = boot({}, { analysis: { facts } });
+  await bot.receive(msg(IDS.allowed, 'I play volleyball'));
+  assert.deepEqual(store.calls.facts, [{ tgId: String(IDS.allowed), facts }]);
+  assert.deepEqual(await store.recentFacts(IDS.allowed), ['Plays volleyball']);
+});
+
+test('нет новых фактов — в хранилище не пишем; тишина и неразборчивое фактов не дают', async () => {
+  const quiet = boot();
+  await quiet.bot.receive(msg(IDS.allowed, 'hello'));
+  assert.deepEqual(quiet.store.calls.facts, []);
+
+  const analysis = normalizeAnalysis({ status: 'no_speech', transcript: '', facts: [{ text: 'Likes K-pop', kind: 'interest' }] });
+  const silent = boot({}, { analyze: async () => ok(analysis) });
+  await silent.bot.receive(voice(IDS.allowed));
+  assert.deepEqual(silent.store.calls.facts, []);
+});
+
+test('сбой памяти не мешает разбору', async () => {
+  const failing = async () => {
+    throw new Error('mongo down');
+  };
+  const store = fakeStore({ recentFacts: failing, addFacts: failing });
+  const { bot, analyzeCalls } = boot({}, { store, analysis: { facts: [{ text: 'Plays volleyball', kind: 'interest', followUpDate: '' }] } });
+  await bot.receive(msg(IDS.allowed, 'hello'));
+  assert.equal(bot.sent.length, 2);
+  assert.deepEqual(analyzeCalls[0].facts, []);
+});

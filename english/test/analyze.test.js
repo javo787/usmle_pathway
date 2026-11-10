@@ -13,6 +13,7 @@ const {
 } = require('../ai/analyze');
 const { responseSchema, stripOrdering, describeSchema } = require('../ai/schema');
 const { buildSystemPrompt, buildUserParts } = require('../ai/prompt');
+const { FACT_KINDS } = require('../memory');
 const { AnalyzeError } = require('../ai/errors');
 const { createJsonGenerator, isSchemaRejection } = require('../ai/gemini');
 
@@ -498,4 +499,78 @@ test('gemini: другие ошибки 400 не повторяются, без 
   assert.equal(calls, 1);
 
   assert.throws(() => createJsonGenerator({ model: 'gemini-2.5-flash' }), (e) => e.code === 'no_key');
+});
+
+// ── память: факты и контекст ────────────────────────────────────────────
+
+const TODAY = '2026-10-28'; // среда
+
+test('normalize: факты берутся только из обычного разбора и проходят фильтр чувствительного', () => {
+  const facts = [
+    { text: 'Likes K-pop', kind: 'interest', follow_up_date: '' },
+    { text: 'Feels sad today', kind: 'detail', follow_up_date: '' },
+    { text: 'Has an English exam on Friday', kind: 'plan', follow_up_date: '2026-10-31' },
+  ];
+  const a = normalizeAnalysis(rawOk({ facts }), { kind: 'voice', today: TODAY });
+  assert.deepEqual(a.facts, [
+    { text: 'Likes K-pop', kind: 'interest', followUpDate: '' },
+    { text: 'Has an English exam on Friday', kind: 'plan', followUpDate: '2026-10-31' },
+  ]);
+
+  for (const status of ['not_english', 'no_speech', 'unclear']) {
+    assert.deepEqual(normalizeAnalysis(rawOk({ status, facts }), { today: TODAY }).facts, [], status);
+  }
+  assert.deepEqual(normalizeAnalysis(rawOk()).facts, [], 'поля facts нет — пустой список');
+});
+
+test('normalize: уже известные факты не повторяются', () => {
+  const facts = [{ text: 'Likes K-pop music', kind: 'interest' }, { text: 'Plays volleyball', kind: 'interest' }];
+  const a = normalizeAnalysis(rawOk({ facts }), { today: TODAY, known: ['Likes K-pop'] });
+  assert.deepEqual(a.facts.map((f) => f.text), ['Plays volleyball']);
+});
+
+test('схема: поле facts между словарём и ответом, виды из memory.js', () => {
+  const order = responseSchema.propertyOrdering;
+  assert.ok(order.indexOf('vocab') < order.indexOf('facts'));
+  assert.ok(order.indexOf('facts') < order.indexOf('reply_en'));
+  assert.deepEqual(responseSchema.properties.facts.items.properties.kind.enum, FACT_KINDS);
+  assert.deepEqual(responseSchema.properties.facts.items.propertyOrdering, ['text', 'kind', 'follow_up_date']);
+});
+
+test('промпт: правила памяти запрещают чувствительное и просят дату после события', () => {
+  const p = buildSystemPrompt({ level: 'A2-B1' });
+  assert.match(p, /MEMORY \(facts\)/);
+  assert.match(p, /NEVER store anything about health, feelings or mood, religion, politics, money, relationships, family/);
+  assert.match(p, /day AFTER the event in follow_up_date \(YYYY-MM-DD\)/);
+  assert.match(p, /never list facts back to her/);
+});
+
+test('контекст: сегодняшняя дата с днём недели и известные факты (до 8, длинные режутся)', () => {
+  const facts = Array.from({ length: 10 }, (_, i) => `Fact number ${i}`);
+  facts[0] = 'x'.repeat(300);
+  const head = buildUserParts({ kind: 'text', text: 'hi', today: TODAY, facts })[0].text;
+  assert.match(head, /^Today is Wednesday, 2026-10-28 \(her local date\)\./);
+  assert.match(head, /What you already know about her/);
+  assert.ok(head.includes('- ' + 'x'.repeat(100) + '…'));
+  assert.ok(head.includes('Fact number 7') && !head.includes('Fact number 8'));
+
+  const bare = buildUserParts({ kind: 'text', text: 'hi' })[0].text;
+  assert.doesNotMatch(bare, /Today is|already know/);
+});
+
+test('analyze: дата и факты доходят до промпта, а факты из ответа очищаются с учётом известных', async () => {
+  const raw = rawOk({
+    facts: [
+      { text: 'Likes K-pop', kind: 'interest', follow_up_date: '' },
+      { text: 'Has an English exam on Friday', kind: 'plan', follow_up_date: '2026-10-31' },
+    ],
+  });
+  const { generateJson, calls } = scripted([raw]);
+  const { analysis } = await analyze(
+    { kind: 'text', text: 'My exam is on Friday', history: [], level: 'A2-B1', today: TODAY, facts: ['Likes K-pop'] },
+    { generateJson }
+  );
+  assert.match(calls[0].parts[0].text, /Today is Wednesday, 2026-10-28/);
+  assert.match(calls[0].parts[0].text, /- Likes K-pop/);
+  assert.deepEqual(analysis.facts, [{ text: 'Has an English exam on Friday', kind: 'plan', followUpDate: '2026-10-31' }]);
 });

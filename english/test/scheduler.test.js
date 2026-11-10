@@ -309,3 +309,80 @@ test('тихие часы: ни в одной симуляции ничего н
   assert.ok(r.minutes.length > 0);
   assert.equal(inQuietHours(r.minutes), false);
 });
+
+// ── «как прошло?» про её планы ──────────────────────────────────────────
+
+const plan = (over = {}) => ({ _id: 'f1'.padEnd(24, '0'), kind: 'plan', text: 'Has an English exam on Friday', followUpDate: TODAY, askedAt: null, ...over });
+
+test('утром спрашиваем, как прошёл её план; факт отмечается спрошенным, повторно не спрашиваем', async () => {
+  const s = setup();
+  s.store.addUser(111, activeUser({ facts: [plan()] }));
+  s.store.addWord(111, {}); // слово тоже ждёт, но личное важнее
+
+  await s.tick(at(TODAY, '11:00'));
+  assert.equal(s.bot.sent.length, 1);
+  assert.ok(s.bot.sent[0].text.includes('«Has an English exam on Friday»'));
+  assert.equal(s.store.calls.nudged[0].nudge.lastType, 'followup');
+  assert.deepEqual(s.store.calls.asked.map((a) => [a.tgId, a.factId]), [['111', 'f1'.padEnd(24, '0')]]);
+  assert.deepEqual(datasOf(s.bot.sent[0]), ['nd:snooze']);
+
+  await s.tick(at(TODAY, '11:30'));
+  assert.equal(s.bot.sent.length, 1);
+});
+
+const datasOf = (m) => m.options.reply_markup.inline_keyboard.flat().map((b) => b.callback_data);
+
+test('день за днём: вопрос про план один раз, потом обычные напоминания', async () => {
+  const s = setup();
+  s.store.addUser(111, activeUser({ facts: [plan()] }));
+  await simulate(s, TODAY, 2);
+  assert.deepEqual(types(s.store), ['followup', 'streak', 'talk', 'talk']);
+});
+
+test('вечером серия важнее: «как прошло?» откладывается на завтра', async () => {
+  const s = setup({ env: {} });
+  s.store.addUser(111, activeUser({ settings: { perDay: 1 }, facts: [plan()] }));
+  await simulate(s, TODAY, 2);
+  assert.deepEqual(types(s.store), ['streak', 'followup'], 'в первый день горит серия, во второй она уже мертва и вопрос про план идёт вместо неё');
+});
+
+test('устаревший план (больше недели) молча забывается, будущий ждёт своего дня', async () => {
+  const stale = setup();
+  stale.store.addUser(111, activeUser({ facts: [plan({ followUpDate: shift(TODAY, -8) })] }));
+  await stale.tick(at(TODAY, '11:00'));
+  assert.equal(stale.store.calls.nudged[0].nudge.lastType, 'talk');
+  assert.deepEqual(stale.store.calls.asked, []);
+
+  const future = setup();
+  future.store.addUser(111, activeUser({ facts: [plan({ followUpDate: shift(TODAY, 1) })] }));
+  await future.tick(at(TODAY, '11:00'));
+  assert.equal(future.store.calls.nudged[0].nudge.lastType, 'talk');
+});
+
+test('после долгой паузы вместо вопроса про давний план — мягкое «скучаю», факт не тратится', async () => {
+  const s = setup();
+  s.store.addUser(111, { stats: { streak: 0, lastPracticeDate: shift(TODAY, -4) }, facts: [plan()] });
+  await s.tick(at(TODAY, '11:00'));
+  assert.equal(s.store.calls.nudged[0].nudge.lastType, 'comeback');
+  assert.deepEqual(s.store.calls.asked, []);
+});
+
+test('отметка «спросили» делается до отправки: сбой не приводит к повторному вопросу', async () => {
+  const s = setup();
+  s.store.addUser(111, activeUser({ facts: [plan()] }));
+  const original = s.bot.sendMessage.bind(s.bot);
+  let failed = false;
+  s.bot.sendMessage = async (...args) => {
+    if (!failed) {
+      failed = true;
+      throw new Error('network down');
+    }
+    return original(...args);
+  };
+
+  await s.tick(at(TODAY, '11:00')); // не дошло
+  await s.tick(at(TODAY, '19:30')); // вечером вопрос уже не повторяется
+  assert.equal(s.store.calls.asked.length, 1);
+  assert.equal(s.bot.sent.length, 1);
+  assert.equal(s.store.calls.nudged[1].nudge.lastType, 'streak');
+});

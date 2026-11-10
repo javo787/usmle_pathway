@@ -3,6 +3,7 @@
 const { buildSystemPrompt, buildUserParts } = require('./prompt');
 const { responseSchema, STATUSES, LEVELS, CATEGORIES } = require('./schema');
 const { AnalyzeError } = require('./errors');
+const { pickFacts } = require('../memory');
 
 const MAX_ATTEMPTS = 2;
 
@@ -105,7 +106,7 @@ function pickVocab(list, transcript) {
  * Приводит сырой ответ модели к безопасной форме.
  * kind: 'voice' | 'text'. Для статусов, кроме ok, разбор очищается.
  */
-function normalizeAnalysis(raw, { kind = 'text' } = {}) {
+function normalizeAnalysis(raw, { kind = 'text', today, known = [] } = {}) {
   const r = raw && typeof raw === 'object' ? raw : {};
   const transcript = clip(r.transcript, LIMITS.transcript);
 
@@ -121,6 +122,7 @@ function normalizeAnalysis(raw, { kind = 'text' } = {}) {
     upgrades: [],
     pronunciation: [],
     vocab: [],
+    facts: [],
     bridge: status === 'not_english' ? clip(r.bridge_en, LIMITS.bridge) : '',
     reply: clip(r.reply_en, LIMITS.reply),
     replyUz: clip(r.reply_uz, LIMITS.replyUz),
@@ -133,6 +135,7 @@ function normalizeAnalysis(raw, { kind = 'text' } = {}) {
     a.mistakes = pickMistakes(r.mistakes);
     a.upgrades = pickUpgrades(r.upgrades);
     a.pronunciation = kind === 'voice' ? pickPronunciation(r.pronunciation) : [];
+    a.facts = pickFacts(r.facts, today, known); // что запомнить о ней: с фильтром чувствительного
   }
   if (status === 'ok' || status === 'not_english') a.vocab = pickVocab(r.vocab, transcript);
   return a;
@@ -192,12 +195,12 @@ function classifyError(e) {
  * Возвращает { analysis, meta: { attempts, ms, warnings } } или бросает AnalyzeError.
  */
 async function analyze(input, deps) {
-  const { kind, text, audio, history, level } = input;
+  const { kind, text, audio, history, level, today, facts } = input;
   const { generateJson } = deps;
   const sleep = deps.sleep || ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
 
   const systemInstruction = buildSystemPrompt({ level });
-  const baseParts = buildUserParts({ kind, text, audio, history });
+  const baseParts = buildUserParts({ kind, text, audio, history, today, facts });
   const started = Date.now();
 
   let hint = '';
@@ -213,7 +216,7 @@ async function analyze(input, deps) {
         schema: responseSchema,
         temperature: attempt === 1 ? 0.4 : 0.2,
       });
-      const analysis = normalizeAnalysis(parseJson(rawText), { kind });
+      const analysis = normalizeAnalysis(parseJson(rawText), { kind, today, known: facts });
 
       if (!uzbekCyrillicOk(analysis)) {
         best = analysis;

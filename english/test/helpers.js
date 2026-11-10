@@ -4,6 +4,7 @@ const { startEnglishBot } = require('../index');
 const { applyPractice } = require('../progress');
 const { gradeCard, isLearned } = require('../srs');
 const { ALL_SLOTS } = require('../nudges');
+const { dedupeFacts } = require('../memory');
 
 console.log = () => {};
 console.warn = () => {};
@@ -102,6 +103,7 @@ function sampleAnalysis(overrides = {}) {
     ],
     upgrades: [{ instead: 'I like pizza', say: "I'm really into pizza", why: 'Табиийроқ ва жонлироқ эшитилади.' }],
     pronunciation: [],
+    facts: [],
     vocab: [
       { word: 'topping', uz: 'устига қўшиладиган нарса', example: 'My favorite topping is mushrooms.' },
       { word: 'to be into something', uz: 'бирор нарсага қизиқиш', example: "I'm into music." },
@@ -118,7 +120,11 @@ function sampleAnalysis(overrides = {}) {
 // Хранилище в памяти: те же методы, что в store.js, плюс журнал вызовов.
 // Серия и интервалы считаются настоящими чистыми функциями (progress.js, srs.js).
 function fakeStore(overrides = {}) {
-  const calls = { touch: [], saved: [], practice: [], graded: [], forgot: [], nudged: [], weekly: [], snoozed: [], settings: [] };
+  const calls = {
+    touch: [], saved: [], practice: [], graded: [], forgot: [], nudged: [], weekly: [], snoozed: [], settings: [],
+    facts: [], deletedFacts: [], clearedFacts: [], asked: [],
+  };
+  let factSeq = 0;
   const entries = new Map();
   const words = new Map();
   const stats = new Map();
@@ -230,6 +236,40 @@ function fakeStore(overrides = {}) {
       calls.snoozed.push({ tgId: String(tgId), date });
       const u = users.get(String(tgId));
       if (u) u.nudge = { ...(u.nudge || {}), date, sentSlots: ALL_SLOTS };
+    },
+    // память: факты лежат в профиле, как в настоящем хранилище
+    addFacts: async (tgId, facts, now = new Date()) => {
+      calls.facts.push({ tgId: String(tgId), facts });
+      const id = String(tgId);
+      const u = users.get(id) || { tgId: id, createdAt: new Date() };
+      u.facts = u.facts || [];
+      users.set(id, u);
+      const fresh = dedupeFacts(facts, u.facts);
+      for (const f of fresh) u.facts.push({ ...f, _id: String(++factSeq).padStart(24, 'c'), askedAt: null, createdAt: now });
+      return fresh.length;
+    },
+    recentFacts: async (tgId, limit = 8) =>
+      ((users.get(String(tgId)) || {}).facts || []).slice(-limit).reverse().map((f) => f.text),
+    listFacts: async (tgId, limit = 10) =>
+      ((users.get(String(tgId)) || {}).facts || [])
+        .slice(-limit)
+        .reverse()
+        .map((f) => ({ id: f._id, text: f.text, kind: f.kind })),
+    deleteFact: async (tgId, factId) => {
+      calls.deletedFacts.push({ tgId: String(tgId), factId });
+      const u = users.get(String(tgId));
+      if (u) u.facts = (u.facts || []).filter((f) => f._id !== factId);
+    },
+    clearFacts: async (tgId) => {
+      calls.clearedFacts.push(String(tgId));
+      const u = users.get(String(tgId));
+      if (u) u.facts = [];
+    },
+    markFactAsked: async (tgId, factId, now) => {
+      calls.asked.push({ tgId: String(tgId), factId, now });
+      const u = users.get(String(tgId));
+      const f = u && (u.facts || []).find((x) => x._id === factId);
+      if (f) f.askedAt = now;
     },
     updateSettings: async (tgId, patch) => {
       calls.settings.push({ tgId: String(tgId), patch });
