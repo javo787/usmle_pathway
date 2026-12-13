@@ -6,6 +6,8 @@ import {
   AlertTriangle, Loader, Shield, SkipForward, RefreshCw,
   ChevronDown, Zap,
 } from 'lucide-react';
+import VoiceButton from '@/components/VoiceButton';
+import { fillTomorrow } from '@/lib/plan';
 
 const MIN_TASK_LENGTH = 15;
 const REQUIRED_TASKS  = 3;
@@ -74,6 +76,15 @@ export default function DailyFocusLock({ onUnlock }) {
     setTasks(prev => { const n = [...prev]; n[i] = v; return n; });
     setAiResult(null);
     setAiError('');
+    setShowWarn(false);
+  }, []);
+
+  // ── voice input: задачи и время из одной диктовки ───────────────────────
+  const handleVoicePlan = useCallback(({ tasks: spoken }) => {
+    // Время начала берём из первой задачи с названным временем.
+    const first = spoken.find(t => t.time)?.time;
+    if (first) setStartTime(prev => prev || first);
+    setTasks(prev => fillTomorrow(prev, spoken.map(t => ({ text: t.text }))));
     setShowWarn(false);
   }, []);
 
@@ -216,6 +227,14 @@ export default function DailyFocusLock({ onUnlock }) {
                 Камида {REQUIRED_TASKS} та аниқ вазифа ({MIN_TASK_LENGTH}+ ҳарф)
               </p>
             </header>
+
+            {/* ── VOICE INPUT ── */}
+            <div className="text-center">
+              <VoiceButton mode="plan" label="Режани овоз билан айтинг" onResult={handleVoicePlan} />
+              <p className="text-[10px] text-slate-500 mt-1.5">
+                Масалан: «Саккизда немис тили ўттиз дақиқа, кейин эллик та Anki…»
+              </p>
+            </div>
 
             {/* ── TIME INPUT ── */}
             <div>

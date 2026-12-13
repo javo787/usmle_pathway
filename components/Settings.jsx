@@ -2,6 +2,7 @@
 import React, { useState } from 'react';
 import { Settings as IconSettings, Download, Upload, Target, Gift, AlertTriangle, Server, AlarmClock } from 'lucide-react';
 import AlarmQr from '@/components/AlarmQr';
+import SystemPanel from '@/components/SystemPanel';
 
 export default function Settings({ settings, updateSettings, goals, updateGoals, theme }) {
   const [showQr, setShowQr] = useState(false);
@@ -171,6 +172,8 @@ export default function Settings({ settings, updateSettings, goals, updateGoals,
           </label>
         </div>
       </div>
+
+      <SystemPanel theme={theme} />
 
       {showQr && <AlarmQr onClose={() => setShowQr(false)} />}
 

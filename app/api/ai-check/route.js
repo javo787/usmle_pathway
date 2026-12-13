@@ -1,18 +1,17 @@
 import { NextResponse } from 'next/server';
+import { getSessionEmail } from '@/lib/apiAuth';
+import { generate } from '@/ai/core';
+import { logSite } from '@/lib/siteLog';
+
+export const maxDuration = 60;
 
 export async function POST(req) {
   try {
-    const { text } = await req.json();
-    const apiKey = process.env.GEMINI_API_KEY;
-
-    if (!apiKey) {
-      return NextResponse.json(
-        { error: "API Key not found. Please add GEMINI_API_KEY to .env.local" },
-        { status: 500 }
-      );
+    if (!(await getSessionEmail())) {
+      return NextResponse.json({ error: 'Аввал тизимга киринг.' }, { status: 401 });
     }
+    const { text } = await req.json();
 
-    // Промпт для AI
     const systemPrompt = `
       You are a strict English tutor for a medical student. 
       Analyze the following text: "${text}"
@@ -25,26 +24,8 @@ export async function POST(req) {
       Do not use Markdown formatting (no \`\`\`json). Just raw JSON.
     `;
 
-    // Запрос к Google Gemini API (REST)
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`;
-    
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: systemPrompt }] }]
-      })
-    });
+    const { text: aiText } = await generate({ parts: [{ text: systemPrompt }], timeoutMs: 18000 });
 
-    const data = await response.json();
-    
-    // Обработка ответа
-    if (data.error) {
-      throw new Error(data.error.message);
-    }
-
-    const aiText = data.candidates[0].content.parts[0].text;
-    
     // Очистка от маркдауна, если AI вдруг его добавил
     const cleanJson = aiText.replace(/```json/g, '').replace(/```/g, '').trim();
     
@@ -63,7 +44,7 @@ export async function POST(req) {
     return NextResponse.json(result);
 
   } catch (error) {
-    console.error("AI Error:", error);
+    await logSite('error', `ai-check: ${error.message}`);
     return NextResponse.json(
       { error: "Failed to check text. " + error.message },
       { status: 500 }

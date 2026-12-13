@@ -18,6 +18,8 @@ const setupMessageHandler = require('./handlers/messageHandler');
 const setupVoiceHandler = require('./handlers/voiceHandler');
 const setupCallbackHandler = require('./handlers/callbackHandler');
 const registerCommands = require('./handlers/commands');
+const { captureConsole, setState } = require('./lib/syslog');
+const startHeartbeat = require('./cron/heartbeat');
 
 // Валидация конфигурации
 if (!CONFIG.botToken || !CONFIG.mongoUri || !ALLOWED_TG_IDS.length) {
@@ -28,9 +30,10 @@ if (!CONFIG.botToken || !CONFIG.mongoUri || !ALLOWED_TG_IDS.length) {
 (async () => {
   // 1. База данных
   await connectDB(CONFIG.mongoUri);
+  captureConsole('bot'); // предупреждения и ошибки видны на сайте: Созлама → Тизим текшируви
 
   // 2. Gemini AI
-  const { callGemini, model } = createGemini(CONFIG.geminiKey);
+  const { callGemini } = createGemini(CONFIG.geminiKey);
 
   // 3. Основной бот
   const bot = new TelegramBot(CONFIG.botToken, { polling: true });
@@ -57,16 +60,18 @@ if (!CONFIG.botToken || !CONFIG.mongoUri || !ALLOWED_TG_IDS.length) {
 
   // 6. Обработчики сообщений
   setupMessageHandler(bot, { callGemini });
-  setupVoiceHandler(bot, { model });
+  setupVoiceHandler(bot);
   setupCallbackHandler(bot);
   registerCommands(bot, { callGemini });
 
   // 6b. Английский бот для сестры (отдельный токен). Изолирован: ошибка здесь не роняет основной бот.
+  let englishBot = null;
   try {
-    require('./english').startEnglishBot();
+    englishBot = require('./english').startEnglishBot();
   } catch (e) {
     console.warn('⚠️ English bot старта бермади:', e.message);
   }
+  startHeartbeat(bot, { userbot, englishBot });
 
   // 7. HTTP для мониторинга
   http.createServer((req, res) => {
@@ -83,6 +88,7 @@ if (!CONFIG.botToken || !CONFIG.mongoUri || !ALLOWED_TG_IDS.length) {
 
   // Ошибки polling — не роняем процесс
   bot.on('polling_error', (err) => {
+    setState({ lastPollingErrorAt: new Date(), lastPollingError: `${err.code}: ${err.message}`.slice(0, 300) });
     if (err.code !== 'EFATAL') console.error('Polling error:', err.code, err.message);
   });
 

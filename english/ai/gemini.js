@@ -4,6 +4,7 @@
 const { GoogleGenerativeAI } = require('@google/generative-ai');
 const { stripOrdering, describeSchema } = require('./schema');
 const { AnalyzeError } = require('./errors');
+const { thinkingConfigFor } = require('../../ai/core');
 
 const DEFAULT_TIMEOUT_MS = 45000;
 
@@ -12,18 +13,19 @@ const isSchemaRejection = (e) =>
   !!e && e.status === 400 && /schema|propertyOrdering|unknown name/i.test(String(e.message));
 
 // Возвращает async ({ systemInstruction, parts, schema, temperature }) => текст JSON.
-// thinking выключен, как в ai/gemini.js основного бота: иначе токены рассуждения съедают
+// thinking сведён к минимуму, как в ai/core.js: иначе токены рассуждения съедают
 // maxOutputTokens и JSON приходит обрезанным.
 function createJsonGenerator({ apiKey, model, timeoutMs = DEFAULT_TIMEOUT_MS, client } = {}) {
   if (!client && !apiKey) throw new AnalyzeError('no_key', 'GEMINI_API_KEY не задан');
   const genAI = client || new GoogleGenerativeAI(apiKey);
   const gm = genAI.getGenerativeModel({ model }, { timeout: timeoutMs });
-  const thinkingOff = /flash/i.test(model || '');
+  // Для 2.5 pro thinkingConfigFor вернёт undefined — настройку не трогаем.
+  const thinking = thinkingConfigFor(model || '');
 
   async function call({ systemInstruction, parts, schema, temperature }) {
-    const generationConfig = { temperature, maxOutputTokens: 4096, responseMimeType: 'application/json' };
+    const generationConfig = { temperature, maxOutputTokens: 8192, responseMimeType: 'application/json' };
     if (schema) generationConfig.responseSchema = schema;
-    if (thinkingOff) generationConfig.thinkingConfig = { thinkingBudget: 0 };
+    if (thinking) generationConfig.thinkingConfig = thinking;
 
     const result = await gm.generateContent({
       systemInstruction,

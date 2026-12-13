@@ -39,7 +39,7 @@ export default function CalendarView({ selectedDate, onSelectDate, theme }) {
 
   const firstDay  = new Date(year, month, 1).getDay();
   const daysInMonth = new Date(year, month + 1, 0).getDate();
-  const todayStr  = new Date().toISOString().split('T')[0];
+  const todayStr  = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().split('T')[0]; // по часам устройства
 
   const prevMonth = () => setCurrentMonth(new Date(year, month - 1, 1));
   const nextMonth = () => setCurrentMonth(new Date(year, month + 1, 1));

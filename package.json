@@ -10,6 +10,7 @@
     "english": "node english/standalone.js",
     "english:try": "node english/scripts/try-analyze.js",
     "english:doctor": "node english/scripts/doctor.js",
+    "test": "node --test test/core.test.js && npm run test:english",
     "test:english": "node --test english/test/english.test.js english/test/analyze.test.js english/test/render.test.js english/test/practice.test.js english/test/progress.test.js english/test/srs.test.js english/test/habit.test.js english/test/store.test.js english/test/nudges.test.js english/test/scheduler.test.js english/test/settings.test.js english/test/doctor.test.js"
   },
   "dependencies": {

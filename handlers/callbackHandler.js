@@ -2,6 +2,7 @@ const { safeSend, getMasterEmail } = require('../utils/telegram');
 const { getOrCreateLog } = require('../utils/dbHelpers');
 const { getTimeLeft } = require('../utils/dates');
 const { CONFIG } = require('../config');
+const { handlePlanCallback } = require('./voiceHandler');
 let UserProfile;
 async function getModels() {
     if (!UserProfile) UserProfile = (await import('../models/UserProfile.js')).default;
@@ -15,6 +16,17 @@ function setupCallbackHandler(bot) {
     if (!masterEmail) return;
 
     const data = query.data;
+
+    // --- План из голосового: vplan_ok_<id> / vplan_no_<id> ---
+    if (data.startsWith('vplan_')) {
+      try {
+        await handlePlanCallback(bot, query, masterEmail);
+      } catch (e) {
+        console.error('vplan error:', e.message);
+        await bot.answerCallbackQuery(query.id, { text: 'Хатолик юз берди.' }).catch(() => {});
+      }
+      return;
+    }
 
     // --- Намоз таймер: prayer_yes_<название> / prayer_no_<название> ---
     if (data.startsWith('prayer_')) {

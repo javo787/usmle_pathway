@@ -68,6 +68,21 @@ const DayLogSchema = new mongoose.Schema({
 
   score:       { type: Number, default: 0 },
 
+  // Поля бота. Без них в схеме присваивание log.x = ... молча не сохранялось в базу:
+  // ответы на ежечасные вопросы терялись, а вечерний разбор видел "жавоб берилмади".
+  hourlyResponses: [{
+    _id:        false,
+    time:       { type: String },
+    hour:       { type: Number },
+    text:       { type: String },
+    aiReaction: { type: String },
+    savedAt:    { type: Date },
+  }],
+  questionPending:     { type: Boolean, default: false },
+  currentQuestionHour: { type: Number,  default: null  },
+  warning12hSent:      { type: Boolean, default: false },
+  morningGreetingSent: { type: Boolean, default: false },
+
   
   lastUpdated: { type: Date,   default: Date.now },
 }, { timestamps: true, strict: false }); // strict:false - qo'shimcha fieldlar ham saqlanadi
