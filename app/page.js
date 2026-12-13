@@ -1,5 +1,5 @@
 'use client';
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Home as IconHome, BarChart2, Settings as IconSettings, Save, Wallet, Headphones, X, Check, Flame, Calendar as IconCalendar, Moon, Cloud, CloudOff, Loader } from 'lucide-react';
 import { themes } from '@/lib/themeUtils';
 import { calculateScore, determineMode } from '@/lib/gameLogic';
@@ -25,7 +25,10 @@ import { useSession } from 'next-auth/react';
 import LoginScreen from '@/components/LoginScreen';
 import ErrorBoundary from '@/components/ErrorBoundary';
 
-const TODAY = () => new Date().toISOString().split('T')[0];
+// Дата по часам устройства, а не UTC: бот пишет по местному времени, и ночью (00:00–05:00)
+// сайт должен открывать тот же день.
+const localDate = (d = new Date()) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().split('T')[0];
+const TODAY = () => localDate();
  
 const EMPTY_DATA = (dateStr) => ({
   date: dateStr,
@@ -92,6 +95,7 @@ export default function Home() {
   const [syncStatus, setSyncStatus] = useState('idle');
   const [isLoading, setIsLoading] = useState(true);
   const [showAlarmQr, setShowAlarmQr] = useState(false);
+  const loadedAtRef = useRef(0); // когда загружен день: чтобы не стереть задачи, добавленные ботом позже
 
   const [settings, setSettings] = useState({
     enableNotifications: false,
@@ -147,7 +151,7 @@ export default function Home() {
         body: JSON.stringify({ penaltyDebt: newDebt, debtCreatedAt: ts }),
       });
       const yDate = new Date(); yDate.setDate(yDate.getDate()-1);
-      const yStr  = yDate.toISOString().split('T')[0];
+      const yStr  = localDate(yDate);
       setTimeout(() => alert(`⚠️ АВТОМАТИК ЖАРИМА!\n\nКеча (${yStr}) режа тузилмади.\n\nЖарима: +${PENALTY} сомони қарзга қўшилди!`), 1000);
       return { ...prev, penaltyDebt: newDebt, debtCreatedAt: ts };
     });
@@ -157,8 +161,10 @@ export default function Home() {
   const loadDataForDate = useCallback(async (dateStr) => {
     const isToday = dateStr === TODAY();
     try {
+      const loadedAt = Date.now();
       const res   = await fetch(`/api/journal?date=${dateStr}`);
       const saved = await res.json();
+      loadedAtRef.current = loadedAt;
 
       if (saved?.date) {
         setData(prev => ({ ...prev, ...saved, date: dateStr }));
@@ -262,7 +268,7 @@ export default function Home() {
       const res = await fetch('/api/journal', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...data, score, challenges, settings, goals }),
+        body: JSON.stringify({ ...data, loadedAt: loadedAtRef.current, score, challenges, settings, goals }),
       });
       if (!res.ok) throw new Error('Save failed');
       setSyncStatus('saved');
@@ -345,7 +351,7 @@ export default function Home() {
     fetch('/api/journal', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...data, planning, score }),
+      body: JSON.stringify({ ...data, loadedAt: loadedAtRef.current, planning, score }),
     }).catch(console.error);
   };
 
@@ -385,7 +391,7 @@ export default function Home() {
             fetch('/api/journal', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ ...updated, score, challenges, settings, goals }),
+                body: JSON.stringify({ ...updated, loadedAt: loadedAtRef.current, score, challenges, settings, goals }),
             }).catch(console.error);
             return updated;
         });

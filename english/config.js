@@ -28,7 +28,7 @@ function loadEnglishConfig(env = process.env) {
     adminId,
     allowedIds,
     geminiApiKey: String(env.GEMINI_API_KEY || '').trim(), // тот же ключ, что у основного бота
-    geminiModel: String(env.ENGLISH_GEMINI_MODEL || 'gemini-2.5-flash').trim(),
+    geminiModel: String(env.ENGLISH_GEMINI_MODEL || 'gemini-3.8-flash').trim(),
     dailyLimit: intFromEnv(env.ENGLISH_DAILY_LIMIT, 40, 1, 500), // разборов на человека за 24 часа
     maxVoiceSec: intFromEnv(env.ENGLISH_MAX_VOICE_SEC, 120, 10, 600),
     entryTtlDays: intFromEnv(env.ENGLISH_ENTRY_TTL_DAYS, 30, 1, 365), // сколько хранить тексты разборов

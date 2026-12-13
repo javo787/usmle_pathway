@@ -21,7 +21,7 @@ npm run english:doctor
 | `ENGLISH_ALLOWED_TG_IDS` | Telegram ID через запятую: кому разрешено пользоваться ботом | — |
 | `ENGLISH_ADMIN_TG_ID` | твой Telegram ID. Админ всегда имеет доступ | `TELEGRAM_USER_ID` основного бота |
 | `GEMINI_API_KEY` | ключ Gemini, тот же, что у основного бота. Без него разбор не работает | — |
-| `ENGLISH_GEMINI_MODEL` | модель разбора | `gemini-2.5-flash` |
+| `ENGLISH_GEMINI_MODEL` | модель разбора | `gemini-3.8-flash` |
 | `ENGLISH_DAILY_LIMIT` | разборов на человека за 24 часа (защита от лишних трат) | 40 |
 | `ENGLISH_MAX_VOICE_SEC` | максимальная длина голосового, секунды | 120 |
 | `ENGLISH_ENTRY_TTL_DAYS` | сколько дней хранить тексты разборов | 30 |

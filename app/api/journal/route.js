@@ -5,6 +5,14 @@ import dbConnect from '@/lib/mongodb';
 import DayLog from '@/models/DayLog';
 import { getMasterEmail, getOrCreateProfile } from '@/lib/getMasterEmail';
 import UserProfile from '@/models/UserProfile';
+import { keepBotTasks } from '@/lib/plan';
+
+// Эти поля пишет только бот. Сайт присылает их обратно устаревшими — не сохраняем.
+const BOT_FIELDS = [
+  '_id', '__v', 'createdAt', 'updatedAt', 'loadedAt',
+  'hourlyResponses', 'questionPending', 'currentQuestionHour', 'morningGreetingSent',
+  'warning12hSent', 'warning20hSent', 'nukeTriggered', 'planDeadlinePenaltyApplied',
+];
 
 // ================================================
 // GET — маълумот юклаш
@@ -56,11 +64,18 @@ export async function POST(req) {
       return NextResponse.json({ error: 'Date required' }, { status: 400 });
     }
 
+    const update = { ...body };
+    for (const field of BOT_FIELDS) delete update[field];
+    if (update.planning) {
+      const stored = await DayLog.findOne({ userId: masterEmail, date: body.date }).lean();
+      update.planning = keepBotTasks(stored?.planning, update.planning, body.loadedAt);
+    }
+
     // DayLog saqlaymiz
     const log = await DayLog.findOneAndUpdate(
       { userId: masterEmail, date: body.date },
       { 
-        ...body, 
+        ...update, 
         userId: masterEmail,
         lastUpdated: new Date() 
       },

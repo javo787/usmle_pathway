@@ -1,21 +1,9 @@
 import { NextResponse } from 'next/server';
+import { getSessionEmail } from '@/lib/apiAuth';
+import { generate } from '@/ai/core';
+import { logSite } from '@/lib/siteLog';
 
-// ================================================
-// Gemini helper
-// ================================================
-const GEMINI_URL = (key) =>
-  `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${key}`;
-
-async function callGemini(apiKey, prompt) {
-  const res = await fetch(GEMINI_URL(apiKey), {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] }),
-  });
-  const json = await res.json();
-  if (json.error) throw new Error(json.error.message);
-  return json.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
-}
+export const maxDuration = 60;
 
 function parseJSON(text) {
   const clean = text.replace(/```json/g, '').replace(/```/g, '').trim();
@@ -54,13 +42,11 @@ const SYSTEM_PROMPT = `Сен Жаво учун шахсий AI коуч — у 
 // ================================================
 export async function POST(req) {
   try {
+    if (!(await getSessionEmail())) {
+      return NextResponse.json({ error: 'Аввал тизимга киринг.' }, { status: 401 });
+    }
     const body = await req.json();
     const { type, data, userMessage, language } = body;
-    const apiKey = process.env.GEMINI_API_KEY;
-
-    if (!apiKey) {
-      return NextResponse.json({ error: 'GEMINI_API_KEY топилмади' }, { status: 500 });
-    }
 
     let prompt = '';
 
@@ -215,7 +201,7 @@ JSON форматда жавоб бер:
       return NextResponse.json({ error: 'Нотўғри тип' }, { status: 400 });
     }
 
-    const raw = await callGemini(apiKey, prompt);
+    const { text: raw } = await generate({ parts: [{ text: prompt }], timeoutMs: 18000 });
 
     // Для daily_report возвращаем текст напрямую
     if (type === 'daily_report') {
@@ -227,7 +213,7 @@ JSON форматда жавоб бер:
     return NextResponse.json({ result: result.text || JSON.stringify(result), ...result });
 
   } catch (err) {
-    console.error('AI Coach Error:', err);
+    await logSite('error', `ai-coach: ${err.message}`);
     return NextResponse.json({ error: err.message || 'AI хатоси' }, { status: 500 });
   }
 }

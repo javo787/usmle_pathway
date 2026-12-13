@@ -31,7 +31,7 @@ test('config: лимиты по умолчанию и защита от мусо
   assert.equal(d.dailyLimit, 40);
   assert.equal(d.maxVoiceSec, 120);
   assert.equal(d.entryTtlDays, 30);
-  assert.equal(d.geminiModel, 'gemini-2.5-flash');
+  assert.equal(d.geminiModel, 'gemini-3.8-flash');
   const weird = loadEnglishConfig({ ENGLISH_DAILY_LIMIT: '99999', ENGLISH_MAX_VOICE_SEC: 'abc', ENGLISH_ENTRY_TTL_DAYS: '0' });
   assert.equal(weird.dailyLimit, 500);
   assert.equal(weird.maxVoiceSec, 120);

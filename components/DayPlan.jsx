@@ -1,7 +1,9 @@
 'use client';
 import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { Calendar, Ban, ListTodo, Zap, CheckCircle2, Mic, MicOff, PenTool, Star, LayoutGrid, Plus, Trash2, X, ChevronRight } from 'lucide-react';
+import { Calendar, Ban, ListTodo, Zap, CheckCircle2, PenTool, Star, LayoutGrid, Plus, Trash2, X, ChevronRight } from 'lucide-react';
+import VoiceButton from '@/components/VoiceButton';
+import { appendTasks, fillTomorrow, getTasks, serialize } from '@/lib/plan';
 
 const ScheduleTaskItem = ({ task, onToggle, onChange, onDelete, theme }) => (
   <div className="flex items-center gap-2 group">
@@ -27,7 +29,7 @@ const ScheduleTaskItem = ({ task, onToggle, onChange, onDelete, theme }) => (
   </div>
 );
 
-const TomorrowPlansModal = ({ data, updateTomorrowPlan, updateData, theme, onClose }) => {
+const TomorrowPlansModal = ({ data, updateTomorrowPlan, addTomorrowTasks, updateData, theme, onClose }) => {
   useEffect(() => {
     document.body.style.overflow = 'hidden';
     return () => { document.body.style.overflow = ''; };
@@ -70,6 +72,7 @@ const TomorrowPlansModal = ({ data, updateTomorrowPlan, updateData, theme, onClo
         <div style={{ maxHeight: '65vh', overflowY: 'auto' }} className="space-y-6 pr-1 custom-scrollbar">
           <div className="space-y-3">
              <label className="text-[10px] font-black uppercase tracking-widest opacity-40 ml-1">5 муҳим вазифа</label>
+             <VoiceButton mode="plan" label="Эртанги режани овоз билан айтиш" onResult={({ tasks }) => addTomorrowTasks(tasks)} />
              {[0, 1, 2, 3, 4].map((idx) => (
                <div key={idx} className="flex items-center gap-3">
                  <span className={`text-xs font-black w-5 h-5 rounded-full flex items-center justify-center border ${theme.input} opacity-40`}>{idx + 1}</span>
@@ -201,19 +204,22 @@ const CoveyMatrixWidget = ({ tasks, coveyMatrix, onChange, theme }) => {
 export default function DayPlan({ data, updateData, theme }) {
   const [aiAnalysis, setAiAnalysis] = useState(null);
   const [loading, setLoading] = useState(false);
-  const [isListening, setIsListening] = useState(false);
   const [showTomorrowModal, setShowTomorrowModal] = useState(false);
 
   // --- SCHEDULE TASKS LOGIC ---
-  const scheduleTasks = data.scheduleTasks || (data.schedule ? data.schedule.split('\n').filter(l => l.trim()).map((line, i) => {
-    const done = line.startsWith('[x]');
-    const text = line.replace(/^\[[ x]\]\s*/, '');
-    return { id: `task-${i}-${Date.now()}`, text, done };
-  }) : []);
+  const scheduleTasks = getTasks(data);
 
   const updateSchedule = (newTasks) => {
-    const serialized = newTasks.map(t => `[${t.done ? 'x' : ' '}] ${t.text}`).join('\n');
-    updateData('planning', { ...data, scheduleTasks: newTasks, schedule: serialized });
+    updateData('planning', { ...data, scheduleTasks: newTasks, schedule: serialize(newTasks) });
+  };
+
+  const addVoiceTasks = ({ tasks, planDay }) => {
+    if (planDay === 'tomorrow') return addTomorrowTasks(tasks);
+    updateData('planning', { ...data, ...appendTasks(data, tasks) });
+  };
+
+  const addTomorrowTasks = (tasks) => {
+    updateData('planning', { ...data, tomorrowPlans: fillTomorrow(data.tomorrowPlans, tasks) });
   };
 
   const addTask = () => {
@@ -268,37 +274,9 @@ export default function DayPlan({ data, updateData, theme }) {
   };
 
   // --- VOICE TO TEXT ---
-  const handleVoiceInput = () => {
-    // Браузер қўллаб-қувватлашини текшириш
-    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    
-    if (!SpeechRecognition) {
-      alert("Браузерингиз овозли ёзишни қўллаб-қувватламайди. Chrome ишлатинг.");
-      return;
-    }
-
-    const recognition = new SpeechRecognition();
-    recognition.lang = 'uz-UZ'; // Ўзбек тили
-    recognition.interimResults = false;
-    recognition.maxAlternatives = 1;
-
-    recognition.onstart = () => {
-      setIsListening(true);
-    };
-
-    recognition.onend = () => {
-      setIsListening(false);
-    };
-
-    recognition.onresult = (event) => {
-      const transcript = event.results[0][0].transcript;
-      // Бор матнга қўшиб қўямиз
-      const currentText = data.reflection || "";
-      const newText = currentText ? currentText + " " + transcript : transcript;
-      updateData('planning', { ...data, reflection: newText });
-    };
-
-    recognition.start();
+  const addReflection = ({ text }) => {
+    const currentText = data.reflection || "";
+    updateData('planning', { ...data, reflection: currentText ? currentText + " " + text : text });
   };
 
   return (
@@ -371,6 +349,9 @@ export default function DayPlan({ data, updateData, theme }) {
          >
            <Plus size={14}/> Вазифа қўшиш
          </button>
+         <div className="mt-2">
+           <VoiceButton mode="plan" label="Режани овоз билан айтиш" onResult={addVoiceTasks} />
+         </div>
        </div>
 
        {/* Daily Compression */}
@@ -430,6 +411,7 @@ export default function DayPlan({ data, updateData, theme }) {
            <TomorrowPlansModal
              data={data}
              updateTomorrowPlan={updateTomorrowPlan}
+             addTomorrowTasks={addTomorrowTasks}
              updateData={updateData}
              theme={theme}
              onClose={() => setShowTomorrowModal(false)}
@@ -443,13 +425,7 @@ export default function DayPlan({ data, updateData, theme }) {
              <h4 className={`font-bold flex items-center text-sm opacity-80 ${theme.text}`}>
                <PenTool size={16} className="mr-2"/> Кунлик Таҳлил
              </h4>
-             <button 
-               onClick={handleVoiceInput}
-               className={`p-2 rounded-full transition-all ${isListening ? 'bg-red-500 text-white animate-pulse' : 'bg-gray-100 text-gray-500 hover:bg-gray-200'}`}
-               title="Овозли ёзиш"
-             >
-               {isListening ? <MicOff size={16}/> : <Mic size={16}/>}
-             </button>
+             <VoiceButton onResult={addReflection} />
           </div>
           <textarea 
              value={data.reflection || ""} 
