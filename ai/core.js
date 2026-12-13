@@ -1,12 +1,18 @@
-// ai/core.js — единая точка вызова Gemini для бота и сайта.
+// ai/core.js — единая точка вызова ИИ для бота и сайта.
 // CommonJS и только fetch: этот файл подключают и bot.js (Node), и маршруты Next.js.
 //
-// Модели идут по порядку: если первая недоступна (выключена, лимит, перегрузка),
-// пробуется следующая. Свою первую модель можно задать переменной GEMINI_MODEL.
+// Две ступени запаса:
+//  1) модели Gemini по порядку (выключена, лимит, перегрузка → следующая);
+//  2) если не ответил весь Gemini и задан GROQ_API_KEY — провайдер Groq (ai/groq.js).
+// Свою первую модель можно задать переменными GEMINI_MODEL и GROQ_MODEL.
+const groq = require('./groq');
 
 const BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
-const DEFAULT_MODELS = ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite'];
+const DEFAULT_MODELS = ['gemini-3.8-flash', 'gemini-3.7-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite'];
 const DEFAULT_TIMEOUT_MS = 30000;
+const DEFAULT_DEADLINE_MS = 100000; // на весь запрос, со всеми запасными
+const BACKUP_RESERVE_MS = 20000; // столько времени всегда остаётся на Groq
+const MIN_ATTEMPT_MS = 5000;
 
 function getModels(env = process.env) {
   const preferred = String(env.GEMINI_MODEL || '').trim();
@@ -94,22 +100,34 @@ async function callModel({ model, apiKey, body, timeoutMs, fetchImpl }) {
 }
 
 /**
- * @returns {Promise<{ text: string, model: string }>}
+ * backup: false — спрашивать только Gemini (для проверки конкретной модели).
+ * rawTranscript: запрос только на расшифровку звука.
+ * @returns {Promise<{ text: string, model: string, provider: 'gemini'|'groq', transcript?: string }>}
+ *          transcript есть только у Groq: это дословная расшифровка Whisper.
  */
 async function generate({
   parts,
   system,
   schema,
+  rawTranscript = false,
   apiKey = process.env.GEMINI_API_KEY,
+  groqKey = process.env.GROQ_API_KEY,
+  backup = true,
   models = getModels(),
   maxOutputTokens = 8192,
   timeoutMs = DEFAULT_TIMEOUT_MS,
+  deadlineMs = DEFAULT_DEADLINE_MS,
   fetchImpl = fetch,
 }) {
-  if (!apiKey) throw new AIError('no_key', 'GEMINI_API_KEY не задан');
+  const started = Date.now();
+  const useBackup = backup && !!groqKey;
+  const reserve = useBackup ? Math.min(BACKUP_RESERVE_MS, deadlineMs / 2) : 0;
+  let lastError = apiKey ? null : new AIError('no_key', 'GEMINI_API_KEY не задан');
 
-  let lastError;
-  for (const model of models) {
+  for (const model of apiKey ? models : []) {
+    const left = deadlineMs - reserve - (Date.now() - started);
+    if (lastError && left < MIN_ATTEMPT_MS) break;
+
     const generationConfig = { maxOutputTokens };
     const thinking = thinkingConfigFor(model);
     if (thinking) generationConfig.thinkingConfig = thinking;
@@ -121,16 +139,31 @@ async function generate({
     if (system) body.systemInstruction = { parts: [{ text: system }] };
 
     try {
-      const text = await callModel({ model, apiKey, body, timeoutMs, fetchImpl });
-      return { text, model };
+      const attemptMs = Math.min(timeoutMs, Math.max(left, MIN_ATTEMPT_MS));
+      const text = await callModel({ model, apiKey, body, timeoutMs: attemptMs, fetchImpl });
+      return { text, model, provider: 'gemini' };
     } catch (e) {
       lastError = e;
-      // Плохой ключ и блокировка не зависят от модели — дальше пробовать бессмысленно.
-      if (e.code === 'auth' || e.code === 'blocked') break;
+      // Отказ по содержанию не обходим ни другой моделью, ни другим провайдером.
+      if (e.code === 'blocked') throw e;
       console.warn(`[gemini] ${e.message}`);
+      // Плохой ключ не зависит от модели.
+      if (e.code === 'auth') break;
     }
   }
-  console.error(`[gemini] все попытки не удались: ${lastError.message}`);
+
+  if (useBackup) {
+    try {
+      const left = Math.max(deadlineMs - (Date.now() - started), MIN_ATTEMPT_MS);
+      const result = await groq.generate({ parts, system, schema, rawTranscript, apiKey: groqKey, timeoutMs: left, fetchImpl });
+      console.warn(`[ai] Gemini не ответил, ответил Groq (${result.model})`);
+      return { ...result, provider: 'groq' };
+    } catch (e) {
+      console.error(`[ai] Groq тоже не ответил: ${e.message}`);
+    }
+  }
+
+  console.error(`[ai] все попытки не удались: ${lastError.message}`);
   throw lastError;
 }
 

@@ -64,15 +64,80 @@ test('сохранение с открытой вкладки не стирае�
 });
 
 test('диагностика называет причину', () => {
-  const env = { MONGODB_URI: true, GEMINI_API_KEY: true, GOOGLE_CLIENT_ID: true, GOOGLE_CLIENT_SECRET: true, NEXTAUTH_SECRET: true };
+  const env = { MONGODB_URI: true, GEMINI_API_KEY: true, GROQ_API_KEY: true, GOOGLE_CLIENT_ID: true, GOOGLE_CLIENT_SECRET: true, NEXTAUTH_SECRET: true };
   const now = Date.now();
   const titles = (bot) => diagnose({ mongo: { ok: true }, siteEnv: env, bot, now }).map((p) => p.title);
   assert.match(titles(null)[0], /ни разу/);
   assert.match(titles({ seenAt: new Date(now - 600000), userbot: true })[0], /молчит 10 мин/);
-  assert.deepEqual(titles({ seenAt: new Date(now), userbot: true, telegramOk: true }), []);
+  const healthy = { seenAt: new Date(now), userbot: true, telegramOk: true };
+  assert.deepEqual(titles(healthy), []);
+  assert.deepEqual(titles({ ...healthy, env: { GEMINI_API_KEY: true } }), ['Нет запасного провайдера ИИ']);
 });
 
 test('секреты вырезаются из журнала', () => {
-  const s = redact('mongodb+srv://u:p@host/db AIzaSyA1234567890abcdefghijk 123456789:AAabcdefghijklmnopqrstuvwxyz012345 ?key=zzz');
-  assert.ok(!/u:p@|SyA123|AAabc|zzz/.test(s), s);
+  const s = redact('mongodb+srv://u:p@host/db AIzaSyA1234567890abcdefghijk 123456789:AAabcdefghijklmnopqrstuvwxyz012345 ?key=zzz gsk_abcdefghijklmnopqrstuvwx');
+  assert.ok(!/u:p@|SyA123|AAabc|zzz|gsk_abc/.test(s), s);
+});
+
+// ── Запасной провайдер Groq ──
+const { withFallback } = require('../english/ai/gemini');
+const audio = { inlineData: { mimeType: 'audio/ogg', data: Buffer.from('x').toString('base64') } };
+
+// Gemini отвечает ошибкой, Groq работает.
+function providers({ gemini = reply(429, { error: { message: 'quota' } }), heard = 'Саккизда немис тили', segments = [], answer = 'жавоб' } = {}) {
+  const calls = [];
+  const fetchImpl = async (url, init) => {
+    calls.push({ url, init });
+    if (url.includes('googleapis')) return gemini;
+    if (url.endsWith('/audio/transcriptions')) return reply(200, { text: heard, segments });
+    return reply(200, { choices: [{ message: { content: answer } }] });
+  };
+  return { calls, fetchImpl, keys: { apiKey: 'G', groqKey: 'Q' } };
+}
+
+test('весь Gemini недоступен → отвечает Groq; без ключа Groq — прежняя ошибка', async () => {
+  const p = providers();
+  const r = await generate({ ...p.keys, parts: [{ text: 'x' }], models: ['a', 'b'], fetchImpl: p.fetchImpl });
+  assert.deepEqual([r.text, r.provider, r.model], ['жавоб', 'groq', 'openai/gpt-oss-120b']);
+  assert.equal(p.calls.length, 3);
+  assert.equal(p.calls[2].init.headers.Authorization, 'Bearer Q');
+  await assert.rejects(
+    generate({ apiKey: 'G', groqKey: '', parts: [], models: ['a'], fetchImpl: p.fetchImpl }),
+    (e) => e.code === 'quota'
+  );
+});
+
+test('плохой ключ Gemini тоже уводит в Groq, а отказ по содержанию — нет', async () => {
+  const bad = providers({ gemini: reply(403, { error: { message: 'denied' } }) });
+  assert.equal((await generate({ ...bad.keys, parts: [{ text: 'x' }], fetchImpl: bad.fetchImpl })).provider, 'groq');
+  const blocked = providers({ gemini: reply(200, { promptFeedback: { blockReason: 'SAFETY' } }) });
+  await assert.rejects(generate({ ...blocked.keys, parts: [], fetchImpl: blocked.fetchImpl }), (e) => e.code === 'blocked');
+  assert.equal(blocked.calls.length, 1);
+});
+
+test('голос через Groq: Whisper расшифровывает, тишина не превращается в выдуманный текст', async () => {
+  const p = providers();
+  const r = await generate({ ...p.keys, parts: [audio], rawTranscript: true, models: ['a'], fetchImpl: p.fetchImpl });
+  assert.equal(r.text, 'Саккизда немис тили');
+  assert.equal(p.calls.length, 2); // текстовая модель не нужна
+  assert.equal(p.calls[1].init.body.get('file').name, 'voice.ogg');
+
+  const quiet = providers({ heard: 'Thank you.', segments: [{ no_speech_prob: 0.93 }] });
+  const s = await generate({ ...quiet.keys, parts: [audio], models: ['a'], fetchImpl: quiet.fetchImpl });
+  assert.equal(s.text, '');
+  assert.equal(quiet.calls.length, 2);
+});
+
+test('английский бот: при сбое своей модели берёт запасную и не судит о произношении по тексту', async () => {
+  const primary = Object.assign(async () => { throw new Error('429'); }, { getMode: () => 0 });
+  const generateJson = withFallback(primary, {
+    model: 'm',
+    generate: async () => ({ text: '{"status":"ok","transcript":"пересказ","pronunciation":[{"word":"x"}]}', transcript: 'I goes' }),
+  });
+  const out = JSON.parse(await generateJson({ parts: [], systemInstruction: 's', schema: null }));
+  assert.equal(out.transcript, 'I goes');
+  assert.deepEqual(out.pronunciation, []);
+
+  const failing = withFallback(primary, { model: 'm', generate: async () => { throw new Error('другая'); } });
+  await assert.rejects(failing({ parts: [] }), /429/);
 });

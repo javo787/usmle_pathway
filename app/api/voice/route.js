@@ -20,7 +20,7 @@ export async function POST(req) {
   }
 
   try {
-    const options = { audio, mimeType, timeoutMs: 18000 };
+    const options = { audio, mimeType, timeoutMs: 18000, deadlineMs: 55000 };
     if (mode === 'plan') {
       const { tasks, planDay, transcript } = await analyzeVoice({ ...options, mode: 'plan' });
       return NextResponse.json({ tasks, planDay, text: transcript });

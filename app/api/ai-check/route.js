@@ -24,7 +24,7 @@ export async function POST(req) {
       Do not use Markdown formatting (no \`\`\`json). Just raw JSON.
     `;
 
-    const { text: aiText } = await generate({ parts: [{ text: systemPrompt }], timeoutMs: 18000 });
+    const { text: aiText } = await generate({ parts: [{ text: systemPrompt }], timeoutMs: 18000, deadlineMs: 55000 });
 
     // Очистка от маркдауна, если AI вдруг его добавил
     const cleanJson = aiText.replace(/```json/g, '').replace(/```/g, '').trim();

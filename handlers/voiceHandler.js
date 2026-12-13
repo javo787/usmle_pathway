@@ -123,7 +123,7 @@ function setupVoiceHandler(bot) {
         mimeType: msg.voice.mime_type || 'audio/ogg',
         context: log ? dayContext(log) : '',
       });
-      setState({ lastVoiceOkAt: new Date(), lastVoiceModel: result.model });
+      setState({ lastVoiceOkAt: new Date(), lastVoiceModel: `${result.provider}: ${result.model}` });
 
       if (result.intent === 'unclear') {
         return await finish('🤷 Овозни тушунмадим. Шовқинсиз жойда, яқинроқдан яна бир бор айтинг.');
@@ -148,6 +148,7 @@ function setupVoiceHandler(bot) {
         await log.save();
       }
 
+      if (result.provider === 'groq') footer += '\n\n⚙️ Захира ИИ (Groq) жавоб берди: ўзбек ва тожик тилида хато кўпроқ бўлиши мумкин.';
       await finish(`📝 Эшитганим:\n${result.transcript}\n\n🤖 ${result.reply}${footer}`);
       if (result.intent === 'plan' && result.tasks.length && log) await offerPlan(bot, chatId, masterEmail, result);
     } catch (e) {

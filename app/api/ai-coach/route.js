@@ -201,7 +201,7 @@ JSON форматда жавоб бер:
       return NextResponse.json({ error: 'Нотўғри тип' }, { status: 400 });
     }
 
-    const { text: raw } = await generate({ parts: [{ text: prompt }], timeoutMs: 18000 });
+    const { text: raw } = await generate({ parts: [{ text: prompt }], timeoutMs: 18000, deadlineMs: 55000 });
 
     // Для daily_report возвращаем текст напрямую
     if (type === 'daily_report') {
