@@ -8,8 +8,9 @@ function createDefaultAnalyze(cfg) {
   let generateJson = null;
   return async (input) => {
     if (!generateJson) {
-      const { createJsonGenerator } = require('./ai/gemini');
-      generateJson = createJsonGenerator({ apiKey: cfg.geminiApiKey, model: cfg.geminiModel });
+      const { createJsonGenerator, withFallback } = require('./ai/gemini');
+      const primary = createJsonGenerator({ apiKey: cfg.geminiApiKey, model: cfg.geminiModel });
+      generateJson = withFallback(primary, { model: cfg.geminiModel });
     }
     return require('./ai/analyze').analyze(input, { generateJson });
   };

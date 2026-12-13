@@ -4,7 +4,8 @@
 const { GoogleGenerativeAI } = require('@google/generative-ai');
 const { stripOrdering, describeSchema } = require('./schema');
 const { AnalyzeError } = require('./errors');
-const { thinkingConfigFor } = require('../../ai/core');
+const core = require('../../ai/core');
+const { thinkingConfigFor } = core;
 
 const DEFAULT_TIMEOUT_MS = 45000;
 
@@ -70,4 +71,39 @@ function createJsonGenerator({ apiKey, model, timeoutMs = DEFAULT_TIMEOUT_MS, cl
   return generateJson;
 }
 
-module.exports = { createJsonGenerator, isSchemaRejection, AnalyzeError };
+// Если своя модель не ответила — запрос уходит в общую цепочку (другие модели Gemini, затем Groq).
+function withFallback(primary, { model, generate = core.generate } = {}) {
+  async function generateJson(request) {
+    try {
+      return await primary(request);
+    } catch (e) {
+      if (e.code === 'blocked') throw e;
+      console.warn(`[english] модель ${model} не ответила: ${e.message}`);
+      let res;
+      try {
+        res = await generate({
+          parts: request.parts,
+          system: request.systemInstruction,
+          schema: request.schema,
+          models: core.getModels().filter((m) => m !== model),
+          timeoutMs: 20000,
+          deadlineMs: 60000,
+        });
+      } catch {
+        throw e; // наверх идёт исходная ошибка: по ней решают, повторять ли
+      }
+      if (res.transcript === undefined) return res.text;
+      // Groq: звука модель не слышала, поэтому расшифровка — от Whisper, а о произношении молчим.
+      if (!res.transcript) return JSON.stringify({ status: 'no_speech', transcript: '' });
+      try {
+        return JSON.stringify({ ...JSON.parse(res.text), transcript: res.transcript, pronunciation: [] });
+      } catch {
+        return res.text; // битый JSON разберёт analyze() и повторит запрос
+      }
+    }
+  }
+  generateJson.getMode = primary.getMode;
+  return generateJson;
+}
+
+module.exports = { createJsonGenerator, withFallback, isSchemaRejection, AnalyzeError };

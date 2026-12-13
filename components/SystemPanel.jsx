@@ -100,7 +100,7 @@ export default function SystemPanel({ theme }) {
       if (res.status === 401) return lock();
       setModels((await res.json()).results);
     } catch {
-      setError('Проверка Gemini не удалась.');
+      setError('Проверка ИИ не удалась.');
     } finally {
       setBusy('');
     }
@@ -169,7 +169,7 @@ export default function SystemPanel({ theme }) {
               </div>
 
               <Block title="Где проблема">
-                {data.problems.length === 0 && <p className="text-xs font-bold text-emerald-500">Проблем не найдено. Gemini проверьте кнопкой ниже.</p>}
+                {data.problems.length === 0 && <p className="text-xs font-bold text-emerald-500">Проблем не найдено. ИИ проверьте кнопкой ниже.</p>}
                 {data.problems.map((p) => (
                   <div key={p.title} className="py-1">
                     <p className={`text-xs font-black ${p.level === 'error' ? 'text-red-500' : 'text-amber-500'}`}>{p.title}</p>
@@ -178,8 +178,9 @@ export default function SystemPanel({ theme }) {
                 ))}
               </Block>
 
-              <Block title="Gemini API">
-                <Row label="Порядок моделей" value={data.models.join(' → ')} />
+              <Block title="ИИ: Gemini, затем Groq">
+                <Row label="Gemini по порядку" value={data.models.join(' → ')} />
+                <Row label="Запас: Groq" value={data.siteEnv.GROQ_API_KEY ? data.groqModels.join(' → ') : 'нет GROQ_API_KEY'} />
                 {models?.map((m) => (
                   <div key={m.model}>
                     <Row label={m.model} ok={m.ok} value={m.ok ? `работает, ${m.ms} мс` : m.error} />
@@ -187,7 +188,7 @@ export default function SystemPanel({ theme }) {
                   </div>
                 ))}
                 <button onClick={checkModels} disabled={busy === 'check'} className={`w-full mt-2 py-2 rounded-xl text-xs font-bold ${theme.button}`}>
-                  {busy === 'check' ? 'Проверяю…' : 'Проверить Gemini сейчас'}
+                  {busy === 'check' ? 'Проверяю…' : 'Проверить ИИ сейчас'}
                 </button>
               </Block>
 

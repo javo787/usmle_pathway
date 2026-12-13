@@ -61,7 +61,7 @@ function normalizeMime(mime) {
 
 const audioPart = (audio, mimeType) => ({ inlineData: { mimeType: normalizeMime(mimeType), data: audio } });
 
-function parseResult(raw) {
+function parseResult(raw, heard) {
   let data;
   try {
     data = JSON.parse(raw.replace(/```json|```/g, '').trim());
@@ -69,7 +69,7 @@ function parseResult(raw) {
     throw new core.AIError('empty', 'ответ не в формате JSON');
   }
   const str = (v) => (typeof v === 'string' ? v.trim() : '');
-  const transcript = str(data.transcript);
+  const transcript = str(heard ?? data.transcript);
   const tasks = (Array.isArray(data.tasks) ? data.tasks : [])
     .map((t) => ({ time: /^\d{1,2}:\d{2}$/.test(str(t && t.time)) ? str(t.time).padStart(5, '0') : '', text: str(t && t.text) }))
     .filter((t) => t.text)
@@ -88,18 +88,22 @@ function parseResult(raw) {
 async function analyzeVoice({ audio, mimeType, mode = 'chat', context = '', ...options }) {
   const parts = [audioPart(audio, mimeType)];
   if (context) parts.unshift({ text: `Справка о дне (не часть голосового):\n${context}` });
-  const { text, model } = await core.generate({
+  const res = await core.generate({
     ...options,
     system: mode === 'plan' ? PLAN_SYSTEM : CHAT_SYSTEM,
     schema: SCHEMA,
     parts,
   });
-  return { ...parseResult(text), model };
+  const meta = { model: res.model, provider: res.provider };
+  if (res.transcript === undefined) return { ...parseResult(res.text), ...meta };
+  // Запасной путь: расшифровку берём у Whisper дословно, а не из пересказа текстовой модели.
+  if (!res.transcript) return { ...parseResult('{}'), ...meta };
+  return { ...parseResult(res.text, res.transcript), ...meta };
 }
 
 /** Только расшифровка. Пустая строка — разобрать нечего. */
 async function transcribe({ audio, mimeType, ...options }) {
-  const { text } = await core.generate({ ...options, system: TEXT_SYSTEM, parts: [audioPart(audio, mimeType)] });
+  const { text } = await core.generate({ ...options, rawTranscript: true, system: TEXT_SYSTEM, parts: [audioPart(audio, mimeType)] });
   return /^\[?unclear\]?\.?$/i.test(text.trim()) ? '' : text.trim();
 }
 

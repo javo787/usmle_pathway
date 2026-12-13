@@ -7,10 +7,11 @@ import { LOGS, STATE, KEEP_DAYS, redact } from '@/lib/syslog';
 import { hasAccess } from '@/lib/systemAccess';
 import { diagnose } from '@/lib/diagnose';
 import { getModels } from '@/ai/core';
+import { getTextModels, STT_MODELS } from '@/ai/groq';
 
 export const dynamic = 'force-dynamic';
 
-const SITE_ENV = ['MONGODB_URI', 'GEMINI_API_KEY', 'GEMINI_MODEL', 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'NEXTAUTH_SECRET', 'NEXTAUTH_URL', 'SYSTEM_PASSWORD'];
+const SITE_ENV = ['MONGODB_URI', 'GEMINI_API_KEY', 'GEMINI_MODEL', 'GROQ_API_KEY', 'GROQ_MODEL', 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'NEXTAUTH_SECRET', 'NEXTAUTH_URL', 'SYSTEM_PASSWORD'];
 
 export async function GET(req) {
   if (!(await hasAccess(req))) return NextResponse.json({ locked: true }, { status: 401 });
@@ -54,6 +55,7 @@ export async function GET(req) {
       today,
       logs,
       models: getModels(),
+      groqModels: [STT_MODELS[0], getTextModels()[0]],
       retentionDays: KEEP_DAYS,
       commit: (process.env.VERCEL_GIT_COMMIT_SHA || '').slice(0, 7),
       checkedAt: new Date(),

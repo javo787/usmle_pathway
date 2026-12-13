@@ -20,6 +20,14 @@ You can start editing the page by modifying `app/page.tsx`. The page auto-update
 
 This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
 
+## Запасной ИИ
+
+Сначала запрос идёт в модели Gemini по очереди (`ai/core.js`). Если не ответила ни одна, а задан `GROQ_API_KEY`, его выполняет Groq (`ai/groq.js`): голос расшифровывает Whisper, отвечает gpt-oss. Это работает для бота, сайта и английского бота.
+
+- Ключ бесплатный: console.groq.com → API Keys. Добавить и в Vercel, и на сервер бота.
+- `GEMINI_MODEL` и `GROQ_MODEL` (необязательно) задают первую модель в каждой цепочке.
+- Узбекский и таджикский Whisper распознаёт хуже Gemini, а произношение по расшифровке не оценить.
+
 ## Learn More
 
 To learn more about Next.js, take a look at the following resources:
