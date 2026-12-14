@@ -13,19 +13,29 @@ async function getModels() {
 }
 
 const { getToday } = require('./dates');
+const { carryOver } = require('../lib/plan');
+const { previousDate } = require('../lib/streak');
 
 async function getOrCreateLog(masterEmail) {
   await getModels();
   const date = getToday();
   let log = await DayLog.findOne({ userId: masterEmail, date });
   if (!log) {
+    // Бот обычно создаёт день раньше сайта, поэтому вчерашнее «на завтра» переносим здесь.
+    const previous = await DayLog.findOne({ userId: masterEmail, date: previousDate(date) });
     log = new DayLog({
       userId: masterEmail,
       date,
       hourlyResponses: [],
-      academic: {}, spiritual: {}, sport: {}, english: {}, planning: {},
+      academic: {}, spiritual: {}, sport: {}, english: {},
+      planning: carryOver(previous && previous.toObject().planning) || {},
     });
-    await log.save();
+    try {
+      await log.save();
+    } catch (e) {
+      if (e.code !== 11000) throw e; // день только что создал параллельный запрос
+      return DayLog.findOne({ userId: masterEmail, date });
+    }
     console.log(`[dbHelpers] Created new DayLog for ${masterEmail} on ${date}`);
   }
   return log;

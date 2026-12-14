@@ -7,7 +7,24 @@ async function getModels() {
     if (!DayLog) DayLog = (await import('../models/DayLog.js')).default;
 }
 const splitMessage = require('../utils/splitMessage');
-const { getCurrentLevel } = require('../utils/streakLevels');
+const { getOrCreateLog } = require('../utils/dbHelpers');
+const { getStreak } = require('../utils/checkin');
+const { getTasks } = require('../lib/plan');
+const { reminderMessage } = require('../lib/morning');
+
+// Итог дня по серии и приглашение надиктовать план на завтра: утром он уже будет готов.
+async function sendEvening(bot, masterEmail) {
+  const log = await getOrCreateLog(masterEmail);
+  const info = await getStreak(masterEmail);
+  const tomorrow = '🎙️ Эртанги режани ҳозир овоз билан айтинг: эрталаб тайёр туради.';
+  const reminder = reminderMessage({ date: log.date, tasks: getTasks(log.toObject().planning), ...info });
+  const text = reminder
+    ? `${reminder.text}\n\n${tomorrow}`
+    : `🔥 Серия: ${info.streak} кун. Бугун ҳисобга ўтган.\n\n${tomorrow}`;
+  for (const tgId of ALLOWED_TG_IDS) {
+    await safeSend(bot, tgId, text, { parse_mode: undefined, reply_markup: reminder?.keyboard || undefined });
+  }
+}
 
 function scheduleNightAnalysis(bot, callGemini) {
   cron.schedule('5 22 * * *', async () => {
@@ -89,32 +106,11 @@ JSON ФАҚАТ (бошқа матн йўқ):
           await new Promise(r => setTimeout(r, 400));
         }
       }
-
-      if ((analysis.score || 0) >= 6) {
-        const oldStreak = log.streak || 0;
-        log.streak = oldStreak + 1;
-        await log.save();
-
-        const newLevel = getCurrentLevel(log.streak);
-        const prevLevel = getCurrentLevel(oldStreak);
-
-        if (log.streak > 1 && newLevel.name !== prevLevel.name) {
-          for (const tgId of ALLOWED_TG_IDS) {
-            await safeSend(bot, tgId,
-              `${newLevel.emoji} *ЯНГИ ДАРАЖА!*\n\n` +
-              `Сиз *${newLevel.name}* бўлдингиз!\n` +
-              `Стрик: ${log.streak} кун.\n` +
-              `_Давом этинг, доктор!_`
-            );
-          }
-        } else if (log.streak > 1) {
-          for (const tgId of ALLOWED_TG_IDS) {
-            await safeSend(bot, tgId, `🔥 *Стрик: ${log.streak} кун!* Давом эт!`);
-          }
-        }
-      }
     } catch (err) {
       console.error("Night analysis error:", err.message);
+    } finally {
+      // После отчёта, в том числе когда выше был return или ошибка ИИ.
+      await sendEvening(bot, masterEmail).catch((err) => console.error('Evening message error:', err.message));
     }
   }, { timezone: CONFIG.timezone });
 }

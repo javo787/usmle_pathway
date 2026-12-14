@@ -12,6 +12,7 @@ const BOT_FIELDS = [
   '_id', '__v', 'createdAt', 'updatedAt', 'loadedAt',
   'hourlyResponses', 'questionPending', 'currentQuestionHour', 'morningGreetingSent',
   'warning12hSent', 'warning20hSent', 'nukeTriggered', 'planDeadlinePenaltyApplied',
+  'checkInAt', 'streakReset',
 ];
 
 // ================================================
@@ -68,7 +69,8 @@ export async function POST(req) {
     for (const field of BOT_FIELDS) delete update[field];
     if (update.planning) {
       const stored = await DayLog.findOne({ userId: masterEmail, date: body.date }).lean();
-      update.planning = keepBotTasks(stored?.planning, update.planning, body.loadedAt);
+      // Сохранение с сайта — это и есть отметка «я здесь»: перенесённый план засчитывается в серию.
+      update.planning = { ...keepBotTasks(stored?.planning, update.planning, body.loadedAt), carried: false };
     }
 
     // DayLog saqlaymiz
