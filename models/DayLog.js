@@ -11,6 +11,7 @@ const DayLogSchema = new mongoose.Schema({
     reflection:   { type: String, default: '' },
     coreIdea:     { type: String, default: '' },
     identityStatement: { type: String, default: '' },
+    carried:      { type: Boolean, default: false }, // план перенесён со вчера и ещё не подтверждён
     coveyMatrix: { type: mongoose.Schema.Types.Mixed, default: { Q1: [], Q2: [], Q3: [], Q4: [] } },
     worryAnalysis: { type: mongoose.Schema.Types.Mixed, default: { worry: '', worstCase: '', controllable: '' } },
   },
@@ -82,6 +83,8 @@ const DayLogSchema = new mongoose.Schema({
   currentQuestionHour: { type: Number,  default: null  },
   warning12hSent:      { type: Boolean, default: false },
   morningGreetingSent: { type: Boolean, default: false },
+  checkInAt:           { type: Date,    default: null  }, // «я сегодня здесь» из бота
+  streakReset:         { type: Boolean, default: false }, // «Срыв»: серия обрывается на этом дне
 
   
   lastUpdated: { type: Date,   default: Date.now },

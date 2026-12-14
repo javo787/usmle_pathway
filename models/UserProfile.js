@@ -39,6 +39,9 @@ const UserProfileSchema = new mongoose.Schema({
     }],
   }],
 
+  // Выбирается кнопкой по воскресеньям. Без поля в схеме выбор молча не сохранялся.
+  wakeUpTime: { type: String, default: '05:55' },
+
   penaltyDebt:   { type: Number, default: 0    },
   debtCreatedAt: { type: Date,   default: null  },
 

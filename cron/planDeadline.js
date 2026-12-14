@@ -1,32 +1,23 @@
 const cron = require('node-cron');
 const { CONFIG, ALLOWED_TG_IDS } = require('../config');
-const { getToday } = require('../utils/dates');
 const { safeSend, getMasterEmail } = require('../utils/telegram');
 const { getOrCreateLog, syncDebtToProfile } = require('../utils/dbHelpers');
-let DayLog;
-async function getModels() {
-    if (!DayLog) DayLog = (await import('../models/DayLog.js')).default;
-}
+const { getStreak } = require('../utils/checkin');
+const { getTasks } = require('../lib/plan');
+const { reminderMessage } = require('../lib/morning');
 
 function schedulePlanDeadline(bot) {
-  // 9:00 — предупреждение
+  // 9:00 — напоминание: надиктовать план или подтвердить перенесённый
   cron.schedule('0 9 * * *', async () => {
     const masterEmail = 'javo.nur.2004@gmail.com';
-    await getModels();
     try {
-      const log = await DayLog.findOne({ userId: masterEmail, date: getToday() });
-      const hasPlanned = log?.planning?.schedule?.trim().length > 5 ||
-                         log?.planning?.tomorrowPlans?.some(t => t?.trim().length > 2);
-      if (!hasPlanned) {
-        for (const tgId of ALLOWED_TG_IDS) {
-          await safeSend(bot, tgId,
-            `⚠️ *Соат 09:00!*\n\n` +
-            `Сайтда режа топилмади.\n` +
-            `Сизда *9:30 гача* вақт бор.\n\n` +
-            `Акс ҳолда — *+15 сомони жарима* автоматик қўшилади.\n\n` +
-            `👉 Дарҳол режа тузинг: https://usmle-pathway.vercel.app/`
-          );
-        }
+      const log = await getOrCreateLog(masterEmail);
+      const tasks = getTasks(log.toObject().planning);
+      const message = reminderMessage({ date: log.date, tasks, ...(await getStreak(masterEmail)) });
+      if (!message) return;
+      const penalty = tasks.length ? '' : '\n\n⚠️ 9:30 гача режа бўлмаса: +15 сомони жарима.';
+      for (const tgId of ALLOWED_TG_IDS) {
+        await safeSend(bot, tgId, message.text + penalty, { parse_mode: undefined, reply_markup: message.keyboard || undefined });
       }
     } catch (err) {
       console.error('9:00 check error:', err.message);

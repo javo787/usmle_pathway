@@ -96,6 +96,7 @@ export default function Home() {
   const [isLoading, setIsLoading] = useState(true);
   const [showAlarmQr, setShowAlarmQr] = useState(false);
   const loadedAtRef = useRef(0); // когда загружен день: чтобы не стереть задачи, добавленные ботом позже
+  const [series, setSeries] = useState(null); // { streak, todayDone }
 
   const [settings, setSettings] = useState({
     enableNotifications: false,
@@ -156,6 +157,18 @@ export default function Home() {
       return { ...prev, penaltyDebt: newDebt, debtCreatedAt: ts };
     });
   }, []);
+
+  // ── СЕРИЯ ────────────────────────────────────
+  const loadSeries = useCallback(async () => {
+    try {
+      const res = await fetch(`/api/streak?date=${TODAY()}`);
+      if (res.ok) setSeries(await res.json());
+    } catch (e) { console.error('loadSeries:', e); }
+  }, []);
+
+  useEffect(() => {
+    if (status === 'authenticated' && !isLoading) loadSeries();
+  }, [status, isLoading, loadSeries]);
 
   // ── КУН МАЪЛУМОТИНИ ЮКЛАШ ────────────────────
   const loadDataForDate = useCallback(async (dateStr) => {
@@ -272,6 +285,7 @@ export default function Home() {
       });
       if (!res.ok) throw new Error('Save failed');
       setSyncStatus('saved');
+      loadSeries();
       setTimeout(() => setSyncStatus('idle'), 2500);
     } catch (e) {
       console.error('saveData:', e);
@@ -345,14 +359,15 @@ export default function Home() {
   const handleUnlockPlan = (tasks) => {
     const formatted = tasks.filter(t => t.trim());
     const schedule  = 'Бугунги асосий вазифалар:\n' + formatted.map((t,i) => `${i+1}. ${t}`).join('\n');
-    const planning  = { ...data.planning, schedule };
+    // scheduleTasks убираем: пустой старый список иначе скрывает новый план.
+    const planning  = { ...data.planning, schedule, scheduleTasks: undefined, carried: false };
     setData(prev => ({ ...prev, planning }));
     setIsPlanLocked(false);
     fetch('/api/journal', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...data, loadedAt: loadedAtRef.current, planning, score }),
-    }).catch(console.error);
+    }).then(loadSeries).catch(console.error);
   };
 
   // ── ЖАРИМА ТЎЛАШ ─────────────────────────────
@@ -462,6 +477,16 @@ export default function Home() {
           </div>
 
           <div className="flex gap-2">
+            {series && (
+              <div
+                title={series.todayDone ? 'Бугун ҳисобга ўтган' : 'Бугун ҳали белгиланмаган'}
+                className={`border border-orange-500/40 bg-orange-500/10 rounded-2xl p-3 px-4 flex flex-col items-center justify-center ${series.todayDone ? '' : 'opacity-50'}`}
+              >
+                <div className="text-lg font-black text-orange-500 font-display leading-none">🔥 {series.streak}</div>
+                <div className="text-[9px] font-black uppercase tracking-widest text-orange-500 mt-1">кун</div>
+              </div>
+            )}
+
             {data.planning.coreIdea && (
               <div className="bg-amber-500/20 border border-amber-500/50 rounded-2xl p-3 px-4 flex flex-col items-center justify-center animate-in zoom-in duration-500">
                 <Zap size={18} className="text-amber-500 animate-pulse fill-amber-500" />

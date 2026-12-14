@@ -1,14 +1,13 @@
 const { safeSend, isAllowed, getMasterEmail } = require('../../utils/telegram');
 const { CONFIG } = require('../../config');
-const { getOrCreateLog } = require('../../utils/dbHelpers');
+const { getStreak } = require('../../utils/checkin');
 const { getCurrentLevel, getNextLevel } = require('../../utils/streakLevels');
 
 module.exports = (bot) => {
   bot.onText(/🏆 Стрик/, async (msg) => {
     const tgId = msg.from.id.toString();
     if (!isAllowed(tgId, CONFIG.userMap)) return;
-    const log = await getOrCreateLog(getMasterEmail(tgId, CONFIG.userMap));
-    const streak = log.streak || 0;
+    const { streak, todayDone } = await getStreak(getMasterEmail(tgId, CONFIG.userMap));
 
     const current = getCurrentLevel(streak);
     const next = getNextLevel(streak);
@@ -29,7 +28,8 @@ module.exports = (bot) => {
        streak < 3   ? 'Яхши бошланиш! Давом эт.' :
        streak < 7   ? 'Бир ҳафта сари илдам!' :
        streak < 14  ? 'Икки ҳафтага бордингиз!' :
-       streak < 30  ? 'Бир ойлик маррага яқин!' : 'Тарих ёзвозсиз!')
+       streak < 30  ? 'Бир ойлик маррага яқин!' : 'Тарих ёзвозсиз!') +
+      (todayDone ? '\n\n✅ Бугун ҳисобга ўтган.' : '\n\n▫️ Бугун ҳали белгиланмаган: режани овоз билан айтинг.')
     );
   });
 };

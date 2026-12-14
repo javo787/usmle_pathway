@@ -2,6 +2,7 @@ const { safeSend, isAllowed, getMasterEmail } = require('../../utils/telegram');
 const { CONFIG } = require('../../config');
 const { getOrCreateLog, syncDebtToProfile } = require('../../utils/dbHelpers');
 const { getCurrentLevel } = require('../../utils/streakLevels');
+const { getStreak } = require('../../utils/checkin');
 
 module.exports = (bot) => {
   bot.onText(/💀 Срыв/, async (msg) => {
@@ -20,12 +21,8 @@ module.exports = (bot) => {
     log.penaltyDebt = (log.penaltyDebt || 0) + 50;
 
     // Сброс стрика
-    const oldStreak = log.streak || 0;
-    if (oldStreak > 0) {
-      const oldLevel = getCurrentLevel(oldStreak);
-      log.streak = 0;
-      // После сохранения отправим мотивацию
-    }
+    const { streak: oldStreak } = await getStreak(masterEmail);
+    log.streakReset = true;
 
     await log.save();
     await syncDebtToProfile(masterEmail, log.penaltyDebt, log.debtCreatedAt);

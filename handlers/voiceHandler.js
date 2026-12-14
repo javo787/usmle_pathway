@@ -10,6 +10,7 @@ const { getToday, getTashkentTime } = require('../utils/dates');
 const { analyzeVoice } = require('../ai/voice');
 const { describeError } = require('../ai/core');
 const { getTasks, taskLabel, appendTasks, fillTomorrow } = require('../lib/plan');
+const { checkIn } = require('../utils/checkin');
 const { redact, setState } = require('../lib/syslog');
 
 const MAX_VOICE_SEC = 300;
@@ -80,11 +81,16 @@ async function handlePlanCallback(bot, query, masterEmail) {
     log.set('planning.scheduleTasks', next.scheduleTasks);
     log.set('planning.schedule', next.schedule);
   }
-  await log.save();
+  const { text: seriesText } = await checkIn(masterEmail, log); // сохраняет и план, и отметку
 
   await bot.answerCallbackQuery(query.id, { text: '✅ Сақланди' });
+  const day = pending.planDay === 'tomorrow' ? 'Эртанги режага' : 'Режага';
   return edit(
-    `✅ Режага қўшилди:\n${pending.tasks.map((t) => `• ${taskLabel(t)}`).join('\n')}\n\nСайт очиқ бўлса, саҳифани янгиланг.`
+    [
+      `✅ ${day} қўшилди:\n${pending.tasks.map((t) => `• ${taskLabel(t)}`).join('\n')}`,
+      seriesText,
+      'Сайт очиқ бўлса, саҳифани янгиланг.',
+    ].filter(Boolean).join('\n\n')
   );
 }
 

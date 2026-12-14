@@ -1,6 +1,8 @@
 const { safeSend, getMasterEmail } = require('../utils/telegram');
 const { getOrCreateLog } = require('../utils/dbHelpers');
-const { getTimeLeft } = require('../utils/dates');
+const { getTimeLeft, getToday } = require('../utils/dates');
+const { checkIn } = require('../utils/checkin');
+const { getTasks } = require('../lib/plan');
 const { CONFIG } = require('../config');
 const { handlePlanCallback } = require('./voiceHandler');
 let UserProfile;
@@ -24,6 +26,25 @@ function setupCallbackHandler(bot) {
       } catch (e) {
         console.error('vplan error:', e.message);
         await bot.answerCallbackQuery(query.id, { text: 'Хатолик юз берди.' }).catch(() => {});
+      }
+      return;
+    }
+
+    // --- «Бошладим» под утренним планом: checkin_<дата> ---
+    if (data.startsWith('checkin_')) {
+      const toast = (text) => bot.answerCallbackQuery(query.id, { text }).catch(() => {});
+      try {
+        if (data.slice('checkin_'.length) !== getToday()) return await toast('Бу хабар эскирган.');
+        const log = await getOrCreateLog(masterEmail);
+        if (!getTasks(log.toObject().planning).length) return await toast('Аввал режа тузинг: овозли хабар юборинг.');
+        const { text } = await checkIn(masterEmail, log);
+        await toast('✅ Белгиланди');
+        const chat = { chat_id: query.message.chat.id, message_id: query.message.message_id };
+        await bot.editMessageReplyMarkup({ inline_keyboard: [] }, chat).catch(() => {});
+        await safeSend(bot, query.message.chat.id, `${text}\nБисмиллаҳ, биринчи вазифадан бошланг.`);
+      } catch (e) {
+        console.error('checkin error:', e.message);
+        await toast('Хатолик юз берди.');
       }
       return;
     }
