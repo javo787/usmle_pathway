@@ -11,6 +11,14 @@ const COLLECTION = 'snow';
 const MAX_TEXT = 3500;
 const col = () => mongoose.connection.db.collection(COLLECTION);
 
+// Один «снежный» проход ничего не значит: зима тратится на первое же отправленное сообщение.
+// Пишем, только если снег виден и в предыдущем проходе (в пределах CONFIRM_WINDOW_MS).
+const CONFIRM_WINDOW_MS = 30 * 60 * 1000;
+const defaultSeen = { at: null };
+
+let activeUserbot = null;
+const getUserbot = () => activeUserbot;
+
 const parseContacts = (value) => String(value || '').split(/[,\s]+/).filter(Boolean);
 
 async function getMessageText() {
@@ -51,11 +59,14 @@ async function tick({
   now = new Date(),
   timeZone = CONFIG.timezone,
   getWeather = snow.fetchWeather,
+  seen = defaultSeen,
   notify = (text) => Promise.all(ALLOWED_TG_IDS.map((id) => safeSend(bot, id, text, { parse_mode: undefined }))),
 }) {
   const key = snow.seasonKey(now, timeZone);
   if (key === null) return 'off-season';
   if (!snow.isDaytime(now, timeZone)) return 'quiet';
+  const state = await getSeasonState();
+  if (state && state.season === key) return 'already'; // эту зиму уже написали: погоду больше не спрашиваем
 
   let weather;
   try {
@@ -65,7 +76,15 @@ async function tick({
     return 'no-weather';
   }
   const snowing = weather.filter((w) => w.snowing);
-  if (!snowing.length) return 'no-snow';
+  if (!snowing.length) {
+    seen.at = null;
+    return 'no-snow';
+  }
+  if (seen.at === null || now - seen.at > CONFIRM_WINDOW_MS) {
+    seen.at = now;
+    return 'confirming'; // увидели снег впервые: подождём следующий проход
+  }
+  seen.at = now;
   if (!(await claim(key, now, snowing.map((w) => w.city)))) return 'already';
 
   const message = await getMessageText();
@@ -99,6 +118,7 @@ async function tick({
 }
 
 function scheduleSnowAlert(bot, userbot) {
+  activeUserbot = userbot || null;
   const contacts = parseContacts(process.env.SNOW_CONTACTS);
   if (!userbot || !contacts.length) {
     console.log(`[snow] выключено: ${!userbot ? 'юзербот не подключён' : 'SNOW_CONTACTS не задан'}`);
@@ -115,4 +135,4 @@ function scheduleSnowAlert(bot, userbot) {
 }
 
 module.exports = scheduleSnowAlert;
-Object.assign(module.exports, { tick, parseContacts, getMessageText, setMessageText, getSeasonState, MAX_TEXT });
+Object.assign(module.exports, { tick, parseContacts, getMessageText, setMessageText, getSeasonState, getUserbot, MAX_TEXT, CONFIRM_WINDOW_MS });

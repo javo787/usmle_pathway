@@ -26,11 +26,26 @@ module.exports = (bot) => {
         `Олувчилар: ${contacts.length ? contacts.join(', ') : 'йўқ (Render’да SNOW_CONTACTS қўшинг)'}\n` +
         `Бу қиш: ${key === null ? 'мавсум эмас' : sent ? 'юборилган ✅' : 'ҳали юборилмаган'}\n\n` +
         `Матн:\n${await alert.getMessageText()}\n\n` +
-        `Матнни ўзгартириш: /snowtext <матн>\nСтандарт матн: /snowtext reset`,
+        `Матнни ўзгартириш: /snowtext <матн>\nСтандарт матн: /snowtext reset\nЮзерботни текшириш: /snowtest`,
         plain);
     } catch (e) {
       console.error('[snow] /snow:', e.message);
       await safeSend(bot, tgId, 'Хатолик юз берди.', plain);
+    }
+  });
+
+  // Проверка цепочки без снега и без получателей: юзербот пишет в «Избранное» (Saved Messages).
+  bot.onText(/^\/snowtest(?:@\w+)?$/, async (msg) => {
+    const tgId = String(msg.from.id);
+    if (!isAllowed(tgId, CONFIG.userMap)) return;
+    const userbot = alert.getUserbot();
+    if (!userbot) return safeSend(bot, tgId, 'Юзербот уланмаган (TELEGRAM_API_ID/HASH/USERBOT_SESSION).', plain);
+    try {
+      await userbot.sendMessage('me', { message: `🧪 Синов (барф хабари):\n\n${await alert.getMessageText()}` });
+      await safeSend(bot, tgId, '✅ Юзербот «Сақланган хабарлар»га ёзди. Шу ерда кўринса, барф ёққанда ҳам юборади. Олувчиларга ҳеч нарса кетмади.', plain);
+    } catch (e) {
+      console.error('[snow] /snowtest:', e.message);
+      await safeSend(bot, tgId, `❌ Юзербот ёза олмади: ${e.message}`, plain);
     }
   });
 
