@@ -23,11 +23,12 @@ test('зима: октябрь–апрель, летом выключено; г
   assert.equal(snow.seasonKey(at('2026-12-31T20:00:00Z'), TZ), '2026');
 });
 
-test('день: пишем с 7:00 до 22:00 по местному времени', () => {
+test('день: пишем с 5:00 до 23:00 по местному времени', () => {
   assert.equal(snow.isDaytime(at('2026-12-14T22:00:00Z'), TZ), false); // 03:00
-  assert.equal(snow.isDaytime(at('2026-12-15T02:00:00Z'), TZ), true); // 07:00
-  assert.equal(snow.isDaytime(at('2026-12-15T16:59:00Z'), TZ), true); // 21:59
-  assert.equal(snow.isDaytime(at('2026-12-15T17:00:00Z'), TZ), false); // 22:00
+  assert.equal(snow.isDaytime(at('2026-12-14T23:59:00Z'), TZ), false); // 04:59
+  assert.equal(snow.isDaytime(at('2026-12-15T00:00:00Z'), TZ), true); // 05:00
+  assert.equal(snow.isDaytime(at('2026-12-15T17:59:00Z'), TZ), true); // 22:59
+  assert.equal(snow.isDaytime(at('2026-12-15T18:00:00Z'), TZ), false); // 23:00
 });
 
 test('погода: коды снега и выпавший снег, порядок городов сохраняется', () => {
