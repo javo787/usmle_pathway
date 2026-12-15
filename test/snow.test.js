@@ -1,0 +1,169 @@
+// node --test: первый снег. Погода и юзербот подставные, база в памяти.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+
+process.env.TELEGRAM_USER_ID = '111';
+process.env.TELEGRAM_BOT_TOKEN = 't';
+console.log = console.warn = console.error = () => {};
+
+const mongoose = require('mongoose');
+const snow = require('../lib/snow');
+const alert = require('../cron/snowAlert');
+const handler = require('../handlers/commands/snow');
+
+const TZ = 'Asia/Tashkent'; // UTC+5, как в Душанбе и Хўжанде
+const at = (iso) => new Date(iso); // 12:00 по Душанбе = 07:00Z
+
+test('зима: октябрь–апрель, летом выключено; год — год начала зимы', () => {
+  assert.equal(snow.seasonKey(at('2026-12-15T07:00:00Z'), TZ), '2026');
+  assert.equal(snow.seasonKey(at('2027-02-10T07:00:00Z'), TZ), '2026');
+  assert.equal(snow.seasonKey(at('2026-10-01T00:00:00Z'), TZ), '2026');
+  assert.equal(snow.seasonKey(at('2027-07-01T07:00:00Z'), TZ), null);
+  // 31 декабря 20:00Z уже 1 января по местному времени — зима та же
+  assert.equal(snow.seasonKey(at('2026-12-31T20:00:00Z'), TZ), '2026');
+});
+
+test('день: пишем с 7:00 до 22:00 по местному времени', () => {
+  assert.equal(snow.isDaytime(at('2026-12-14T22:00:00Z'), TZ), false); // 03:00
+  assert.equal(snow.isDaytime(at('2026-12-15T02:00:00Z'), TZ), true); // 07:00
+  assert.equal(snow.isDaytime(at('2026-12-15T16:59:00Z'), TZ), true); // 21:59
+  assert.equal(snow.isDaytime(at('2026-12-15T17:00:00Z'), TZ), false); // 22:00
+});
+
+test('погода: коды снега и выпавший снег, порядок городов сохраняется', () => {
+  const json = [
+    { current: { weather_code: 73, temperature_2m: -1.4, snowfall: 0.2 } },
+    { current: { weather_code: 3, temperature_2m: 2, snowfall: 0 } },
+  ];
+  const [dushanbe, khujand] = snow.parseWeather(json);
+  assert.deepEqual([dushanbe.city, dushanbe.snowing, khujand.city, khujand.snowing], ['Душанбе', true, 'Хўжанд', false]);
+  assert.equal(snow.parseWeather([{ current: { weather_code: 61, snowfall: 0.3 } }, {}])[0].snowing, true);
+  assert.equal(snow.parseWeather([{}, {}])[1].snowing, false);
+  assert.equal(snow.describe({ city: 'Душанбе', temp: -1.4 }), 'Душанбе (-1°C)');
+});
+
+test('запрос погоды: обе точки в одном обращении, ошибка сервера выбрасывается', async () => {
+  let url;
+  const ok = await snow.fetchWeather({ fetchImpl: async (u) => ((url = u), { ok: true, json: async () => [{ current: {} }, { current: {} }] }) });
+  assert.match(url, /latitude=38\.5598,40\.2826&longitude=68\.787,69\.6222/);
+  assert.equal(ok.length, 2);
+  await assert.rejects(snow.fetchWeather({ fetchImpl: async () => ({ ok: false, status: 429 }) }), /429/);
+});
+
+// ── база в памяти ──
+function fakeCollection() {
+  const docs = new Map();
+  const matches = (doc, filter) =>
+    Object.entries(filter).every(([k, c]) => k === '_id' || (c && c.$ne !== undefined ? doc[k] !== c.$ne : doc[k] === c));
+  return {
+    docs,
+    findOne: async ({ _id }) => (docs.has(_id) ? { ...docs.get(_id) } : null),
+    deleteOne: async ({ _id }) => docs.delete(_id),
+    updateOne: async (filter, update, options = {}) => {
+      const doc = docs.get(filter._id);
+      if (doc && matches(doc, filter)) return Object.assign(doc, update.$set), { modifiedCount: 1, upsertedCount: 0 };
+      if (!doc && options.upsert) return docs.set(filter._id, { _id: filter._id, ...update.$set }), { modifiedCount: 0, upsertedCount: 1 };
+      if (doc && options.upsert) throw Object.assign(new Error('duplicate key'), { code: 11000 });
+      return { modifiedCount: 0, upsertedCount: 0 };
+    },
+  };
+}
+
+const store = fakeCollection();
+Object.defineProperty(mongoose.connection, 'db', { value: { collection: () => store } });
+
+function setup({ weather = [{ city: 'Душанбе', temp: -1, snowing: true }, { city: 'Хўжанд', snowing: false }], fail = false } = {}) {
+  const sent = [];
+  const told = [];
+  const state = { weather, fail };
+  return {
+    sent,
+    told,
+    state,
+    run: (iso) =>
+      alert.tick({
+        userbot: { sendMessage: async (contact, { message }) => { if (state.fail) throw new Error('PEER_ID_INVALID'); sent.push([contact, message]); } },
+        contacts: ['@friend'],
+        now: at(iso),
+        timeZone: TZ,
+        getWeather: async () => { if (state.weather instanceof Error) throw state.weather; return state.weather; },
+        notify: async (text) => told.push(text),
+      }),
+  };
+}
+
+test('снег днём: сообщение уходит один раз за зиму, вы получаете отчёт', async () => {
+  store.docs.clear();
+  const t = setup();
+  assert.equal(await t.run('2026-12-15T07:00:00Z'), 'sent');
+  assert.deepEqual(t.sent, [['@friend', snow.DEFAULT_TEXT]]);
+  assert.match(t.told[0], /Душанбе \(-1°C\)/);
+  assert.match(t.told[0], /@friend/);
+  assert.equal(await t.run('2026-12-15T07:10:00Z'), 'already');
+  assert.equal(await t.run('2026-12-20T07:00:00Z'), 'already');
+  assert.equal(t.sent.length, 1);
+  // следующая зима — снова
+  assert.equal(await t.run('2027-11-20T07:00:00Z'), 'sent');
+  assert.equal(t.sent.length, 2);
+});
+
+test('ночью, летом, без снега и без погоды не пишет и ничего не расходует', async () => {
+  store.docs.clear();
+  const t = setup();
+  assert.equal(await t.run('2026-12-14T22:00:00Z'), 'quiet');
+  assert.equal(await t.run('2027-07-10T07:00:00Z'), 'off-season');
+  t.state.weather = [{ city: 'Душанбе', snowing: false }];
+  assert.equal(await t.run('2026-12-15T07:00:00Z'), 'no-snow');
+  t.state.weather = new Error('timeout');
+  assert.equal(await t.run('2026-12-15T07:00:00Z'), 'no-weather');
+  assert.equal(t.sent.length, 0);
+  t.state.weather = [{ city: 'Хўжанд', snowing: true }];
+  assert.equal(await t.run('2026-12-15T07:10:00Z'), 'sent', 'после ночи и сбоев снег всё ещё засчитывается');
+});
+
+test('ваш текст из /snowtext заменяет стандартный; reset возвращает его', async () => {
+  store.docs.clear();
+  const bot = { handlers: [], sent: [], onText(re, fn) { this.handlers.push([re, fn]); }, sendMessage: async (id, text) => { bot.sent.push(text); } };
+  handler(bot);
+  const say = (text) => {
+    const [re, fn] = bot.handlers.find(([r]) => r.test(text));
+    return fn({ from: { id: 111 } }, text.match(re));
+  };
+  await say('/snowtext Ҳаво яхши!\nСандалиро гарм созед');
+  assert.match(bot.sent.at(-1), /Сақланди/);
+  const t = setup();
+  await t.run('2026-12-15T07:00:00Z');
+  assert.equal(t.sent[0][1], 'Ҳаво яхши!\nСандалиро гарм созед');
+
+  await say('/snowtext reset');
+  assert.equal(await alert.getMessageText(), snow.DEFAULT_TEXT);
+  await say('/snowtext ' + 'x'.repeat(alert.MAX_TEXT + 1));
+  assert.match(bot.sent.at(-1), /узун/);
+  assert.equal(await alert.getMessageText(), snow.DEFAULT_TEXT);
+
+  await say('/snowtext');
+  assert.match(bot.sent.at(-1), /Жорий матн/);
+  const before = bot.sent.length;
+  await bot.handlers[0][1]({ from: { id: 999 } }); // чужой аккаунт
+  await bot.handlers[1][1]({ from: { id: 999 } }, ['', 'hack']);
+  assert.equal(bot.sent.length, before);
+  assert.equal(await alert.getMessageText(), snow.DEFAULT_TEXT);
+});
+
+test('юзербот не смог отправить: повторяет, вам пишет один раз, потом доставляет', async () => {
+  store.docs.clear();
+  const t = setup({ fail: true });
+  assert.equal(await t.run('2026-12-15T07:00:00Z'), 'failed');
+  assert.equal(await t.run('2026-12-15T07:10:00Z'), 'failed');
+  assert.equal(t.told.length, 1, 'об ошибке сообщаем один раз');
+  assert.match(t.told[0], /PEER_ID_INVALID/);
+  t.state.fail = false;
+  assert.equal(await t.run('2026-12-15T07:20:00Z'), 'sent');
+  assert.equal(t.sent.length, 1);
+  assert.equal(await t.run('2026-12-15T07:30:00Z'), 'already');
+});
+
+test('SNOW_CONTACTS: запятые и пробелы; пусто — никого', () => {
+  assert.deepEqual(alert.parseContacts('@a, @b  @c,'), ['@a', '@b', '@c']);
+  assert.deepEqual(alert.parseContacts(undefined), []);
+});

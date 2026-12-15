@@ -7,6 +7,7 @@ const registerCommands = (bot, { callGemini }) => {
   require('./debt')(bot);
   require('./aiAnalysis')(bot, { callGemini });
   require('./streak')(bot);
+  require('./snow')(bot);
   require('./help')(bot);
 };
 
