@@ -85,6 +85,7 @@ if (!CONFIG.botToken || !CONFIG.mongoUri || !ALLOWED_TG_IDS.length) {
   }).listen(process.env.PORT || 3000, () => {
     console.log(`🌐 HTTP health-check на порту ${process.env.PORT || 3000}`);
   });
+  require('./lib/keepAlive').startKeepAlive();
 
   // Ошибки polling — не роняем процесс
   bot.on('polling_error', (err) => {
