@@ -76,24 +76,39 @@ const store = fakeCollection();
 Object.defineProperty(mongoose.connection, 'db', { value: { collection: () => store } });
 
 function setup({ weather = [{ city: 'Душанбе', temp: -1, snowing: true }, { city: 'Хўжанд', snowing: false }], fail = false } = {}) {
-  const sent = [];
+  const sent = []; // что юзербот отправил
+  const inbox = []; // что реально оказалось в чате (его можно «потерять»: state.lose)
   const told = [];
-  const state = { weather, fail };
+  const state = { weather, fail, lose: false, readFails: false, clock: 0 };
   const seen = { at: null };
+  const userbot = {
+    sendMessage: async (contact, { message }) => {
+      if (state.fail) throw new Error('PEER_ID_INVALID');
+      sent.push([contact, message]);
+      if (!state.lose) inbox.push({ out: true, message, date: Math.floor(state.clock / 1000) });
+    },
+    getMessages: async () => {
+      if (state.readFails) throw new Error('FLOOD_WAIT_30');
+      return [...inbox].reverse();
+    },
+  };
   return {
     sent,
+    inbox,
     told,
     state,
-    run: (iso) =>
-      alert.tick({
-        userbot: { sendMessage: async (contact, { message }) => { if (state.fail) throw new Error('PEER_ID_INVALID'); sent.push([contact, message]); } },
+    run: (iso) => {
+      state.clock = at(iso).getTime();
+      return alert.tick({
+        userbot,
         contacts: ['@friend'],
         now: at(iso),
         timeZone: TZ,
         seen,
         getWeather: async () => { if (state.weather instanceof Error) throw state.weather; return state.weather; },
         notify: async (text) => told.push(text),
-      }),
+      });
+    },
   };
 }
 
@@ -102,16 +117,16 @@ test('снег днём: сообщение уходит один раз за з
   const t = setup();
   assert.equal(await t.run('2026-12-15T07:00:00Z'), 'confirming');
   assert.equal(t.sent.length, 0, 'с первого прохода не пишем');
-  assert.equal(await t.run('2026-12-15T07:10:00Z'), 'sent');
+  assert.equal(await t.run('2026-12-15T07:02:00Z'), 'sent');
   assert.deepEqual(t.sent, [['@friend', snow.DEFAULT_TEXT]]);
   assert.match(t.told[0], /Душанбе \(-1°C\)/);
   assert.match(t.told[0], /@friend/);
-  assert.equal(await t.run('2026-12-15T07:20:00Z'), 'already');
+  assert.equal(await t.run('2026-12-15T07:04:00Z'), 'already');
   assert.equal(await t.run('2026-12-20T07:00:00Z'), 'already');
   assert.equal(t.sent.length, 1);
   // следующая зима — снова
   assert.equal(await t.run('2027-11-20T07:00:00Z'), 'confirming');
-  assert.equal(await t.run('2027-11-20T07:10:00Z'), 'sent');
+  assert.equal(await t.run('2027-11-20T07:02:00Z'), 'sent');
   assert.equal(t.sent.length, 2);
 });
 
@@ -126,8 +141,8 @@ test('ночью, летом, без снега и без погоды не пи
   assert.equal(await t.run('2026-12-15T07:00:00Z'), 'no-weather');
   assert.equal(t.sent.length, 0);
   t.state.weather = [{ city: 'Хўжанд', snowing: true }];
-  assert.equal(await t.run('2026-12-15T07:10:00Z'), 'confirming');
-  assert.equal(await t.run('2026-12-15T07:20:00Z'), 'sent', 'после ночи и сбоев снег всё ещё засчитывается');
+  assert.equal(await t.run('2026-12-15T07:02:00Z'), 'confirming');
+  assert.equal(await t.run('2026-12-15T07:04:00Z'), 'sent', 'после ночи и сбоев снег всё ещё засчитывается');
 });
 
 test('один «снежный» проход не считается: вспышка модели не тратит зиму', async () => {
@@ -137,13 +152,13 @@ test('один «снежный» проход не считается: вспы
   const snowing = [{ city: 'Душанбе', snowing: true }];
   assert.equal(await t.run('2026-12-15T07:00:00Z'), 'confirming');
   t.state.weather = noSnow;
-  assert.equal(await t.run('2026-12-15T07:10:00Z'), 'no-snow');
+  assert.equal(await t.run('2026-12-15T07:02:00Z'), 'no-snow');
   t.state.weather = snowing;
-  assert.equal(await t.run('2026-12-15T07:20:00Z'), 'confirming', 'после пропуска счёт начинается заново');
-  // два «снежных» прохода, между которыми больше получаса, — тоже заново
-  assert.equal(await t.run('2026-12-15T08:00:00Z'), 'confirming');
+  assert.equal(await t.run('2026-12-15T07:04:00Z'), 'confirming', 'после пропуска счёт начинается заново');
+  // два «снежных» прохода, между которыми больше 10 минут, — тоже заново
+  assert.equal(await t.run('2026-12-15T07:20:00Z'), 'confirming');
   assert.equal(t.sent.length, 0);
-  assert.equal(await t.run('2026-12-15T08:10:00Z'), 'sent');
+  assert.equal(await t.run('2026-12-15T07:22:00Z'), 'sent');
 });
 
 test('ваш текст из /snowtext заменяет стандартный; reset возвращает его', async () => {
@@ -158,7 +173,7 @@ test('ваш текст из /snowtext заменяет стандартный; 
   assert.match(bot.sent.at(-1), /Сақланди/);
   const t = setup();
   await t.run('2026-12-15T07:00:00Z');
-  await t.run('2026-12-15T07:10:00Z');
+  await t.run('2026-12-15T07:02:00Z');
   assert.equal(t.sent[0][1], 'Ҳаво яхши!\nСандалиро гарм созед');
 
   await say('/snowtext reset');
@@ -182,14 +197,14 @@ test('юзербот не смог отправить: повторяет, ва�
   store.docs.clear();
   const t = setup({ fail: true });
   assert.equal(await t.run('2026-12-15T07:00:00Z'), 'confirming');
-  assert.equal(await t.run('2026-12-15T07:10:00Z'), 'failed');
-  assert.equal(await t.run('2026-12-15T07:20:00Z'), 'failed');
+  assert.equal(await t.run('2026-12-15T07:02:00Z'), 'failed');
+  assert.equal(await t.run('2026-12-15T07:04:00Z'), 'failed');
   assert.equal(t.told.length, 1, 'об ошибке сообщаем один раз');
   assert.match(t.told[0], /PEER_ID_INVALID/);
   t.state.fail = false;
-  assert.equal(await t.run('2026-12-15T07:30:00Z'), 'sent');
+  assert.equal(await t.run('2026-12-15T07:06:00Z'), 'sent');
   assert.equal(t.sent.length, 1);
-  assert.equal(await t.run('2026-12-15T07:40:00Z'), 'already');
+  assert.equal(await t.run('2026-12-15T07:08:00Z'), 'already');
 });
 
 test('SNOW_CONTACTS: запятые и пробелы; пусто — никого', () => {
@@ -219,4 +234,57 @@ test('/snowtest: юзербот пишет в «Избранное», получ
   alert(null, { sendMessage: async () => { throw new Error('AUTH_KEY_UNREGISTERED'); } });
   await run();
   assert.match(bot.sent.at(-1), /AUTH_KEY_UNREGISTERED/);
+});
+
+test('через 5 минут после отправки проверяет, что сообщение в чате, и сообщает один раз', async () => {
+  store.docs.clear();
+  const t = setup();
+  await t.run('2026-12-15T07:00:00Z');
+  assert.equal(await t.run('2026-12-15T07:02:00Z'), 'sent'); // проверка в 07:07
+  assert.match(t.told[0], /5 дақиқадан кейин/);
+  await t.run('2026-12-15T07:04:00Z');
+  await t.run('2026-12-15T07:06:00Z');
+  assert.equal(t.told.length, 1, 'раньше срока не проверяет');
+  await t.run('2026-12-15T07:08:00Z');
+  assert.equal(t.told.length, 2);
+  assert.match(t.told[1], /✅.*текширилди.*@friend/);
+  await t.run('2026-12-15T07:10:00Z');
+  await t.run('2026-12-15T07:30:00Z');
+  assert.equal(t.told.length, 2, 'проверка одноразовая');
+  assert.equal(t.sent.length, 1);
+});
+
+test('сообщения нет в чате: отправляет ещё раз, один раз', async () => {
+  store.docs.clear();
+  const t = setup();
+  t.state.lose = true; // sendMessage «успешен», но в чате ничего нет
+  await t.run('2026-12-15T07:00:00Z');
+  assert.equal(await t.run('2026-12-15T07:02:00Z'), 'sent');
+  t.state.lose = false;
+  await t.run('2026-12-15T07:08:00Z');
+  assert.equal(t.sent.length, 2, 'повторная отправка');
+  assert.match(t.told.at(-1), /қайта юбордим.*@friend/);
+  await t.run('2026-12-15T07:20:00Z');
+  await t.run('2026-12-15T07:40:00Z');
+  assert.equal(t.sent.length, 2, 'дальше не повторяет');
+});
+
+test('не смогли прочитать чат: не дублирует, только сообщает', async () => {
+  store.docs.clear();
+  const t = setup();
+  await t.run('2026-12-15T07:00:00Z');
+  await t.run('2026-12-15T07:02:00Z');
+  t.state.readFails = true;
+  await t.run('2026-12-15T07:08:00Z');
+  assert.equal(t.sent.length, 1);
+  assert.match(t.told.at(-1), /Текшириб бўлмади.*FLOOD_WAIT_30/);
+});
+
+test('проверка срабатывает и ночью: отправили в 22:58, срок в 23:03', async () => {
+  store.docs.clear();
+  const t = setup();
+  await t.run('2026-12-15T17:56:00Z'); // 22:56
+  assert.equal(await t.run('2026-12-15T17:58:00Z'), 'sent'); // 22:58
+  assert.equal(await t.run('2026-12-15T18:04:00Z'), 'quiet'); // 23:04
+  assert.match(t.told.at(-1), /✅/);
 });

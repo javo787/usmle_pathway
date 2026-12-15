@@ -1,5 +1,5 @@
 // cron/snowAlert.js — первый снег зимы: юзербот пишет от вашего имени (по умолчанию стишок-приглашение).
-// Раз в 10 минут проверяет погоду в Душанбе и Хўжанде. Отправляет один раз за зиму и только днём.
+// Раз в 2 минуты проверяет погоду в Душанбе и Хўжанде. Отправляет один раз за зиму и только днём.
 // Кому писать — SNOW_CONTACTS (через запятую, лучше @username). Не задан: задача не запускается.
 const cron = require('node-cron');
 const mongoose = require('mongoose');
@@ -13,7 +13,9 @@ const col = () => mongoose.connection.db.collection(COLLECTION);
 
 // Один «снежный» проход ничего не значит: зима тратится на первое же отправленное сообщение.
 // Пишем, только если снег виден и в предыдущем проходе (в пределах CONFIRM_WINDOW_MS).
-const CONFIRM_WINDOW_MS = 30 * 60 * 1000;
+const CONFIRM_WINDOW_MS = 10 * 60 * 1000;
+const CHECK_EVERY = '*/2 * * * *'; // Open-Meteo обновляет «текущее» раз в 15 минут: чаще смысла нет
+const VERIFY_AFTER_MS = 5 * 60 * 1000; // через 5 минут после отправки смотрим, что сообщение на месте
 const defaultSeen = { at: null };
 
 let activeUserbot = null;
@@ -51,6 +53,61 @@ async function claim(key, now, cities) {
 
 const release = (key) => col().updateOne({ _id: 'season', season: key }, { $set: { season: null } });
 
+/** Запоминаем, что и кому отправили, чтобы проверить через 5 минут (переживает перезапуск сервера). */
+const scheduleVerify = (key, now, contacts, text) =>
+  col().updateOne(
+    { _id: 'verify' },
+    { $set: { season: key, sentAt: now, due: new Date(now.getTime() + VERIFY_AFTER_MS), contacts, text, done: false } },
+    { upsert: true }
+  );
+
+/** Исходящее сообщение с нашим текстом появилось в чате после отправки? */
+async function isInChat(userbot, contact, text, sentAt) {
+  const messages = await userbot.getMessages(contact, { limit: 10 });
+  const since = new Date(sentAt).getTime() - 60 * 1000;
+  return messages.some((m) => m.out && String(m.message || '').trim() === text.trim() && m.date * 1000 >= since);
+}
+
+/**
+ * Через 5 минут после отправки: сообщение на месте? Нет — отправляем ещё раз (один раз).
+ * Не смогли проверить (ошибка чтения) — не повторяем, чтобы не продублировать, просто сообщаем.
+ */
+async function verifyDelivery({ userbot, now, notify }) {
+  const doc = await col().findOne({ _id: 'verify' });
+  if (!doc || doc.done || now < new Date(doc.due)) return null;
+  const won = await col().updateOne({ _id: 'verify', done: false }, { $set: { done: true } });
+  if (!(won.modifiedCount > 0)) return null; // другой проход уже занялся проверкой
+
+  const ok = [];
+  const resent = [];
+  const unknown = [];
+  const lost = [];
+  for (const contact of doc.contacts) {
+    try {
+      if (await isInChat(userbot, contact, doc.text, doc.sentAt)) {
+        ok.push(contact);
+        continue;
+      }
+    } catch (e) {
+      unknown.push(`${contact}: ${e.message}`);
+      continue;
+    }
+    try {
+      await userbot.sendMessage(contact, { message: doc.text });
+      resent.push(contact);
+    } catch (e) {
+      lost.push(`${contact}: ${e.message}`);
+    }
+  }
+  const lines = [];
+  if (ok.length) lines.push(`✅ 5 дақиқадан кейин текширилди: хабар чатда турибди (${ok.join(', ')}).`);
+  if (resent.length) lines.push(`⚠️ Хабар чатда топилмади, қайта юбордим: ${resent.join(', ')}.`);
+  if (unknown.length) lines.push(`❓ Текшириб бўлмади (қайта юбормадим): ${unknown.join('; ')}.`);
+  if (lost.length) lines.push(`❌ Қайта юбориб бўлмади: ${lost.join('; ')}.`);
+  await notify(lines.join('\n'));
+  return resent.length || lost.length || unknown.length ? 'unverified' : 'verified';
+}
+
 /** Один проход. Возвращает, что произошло: удобно для тестов и журнала. */
 async function tick({
   bot,
@@ -62,6 +119,11 @@ async function tick({
   seen = defaultSeen,
   notify = (text) => Promise.all(ALLOWED_TG_IDS.map((id) => safeSend(bot, id, text, { parse_mode: undefined }))),
 }) {
+  try {
+    await verifyDelivery({ userbot, now, notify }); // в любое время суток и в любой сезон
+  } catch (e) {
+    console.error('[snow] проверка доставки:', e.message);
+  }
   const key = snow.seasonKey(now, timeZone);
   if (key === null) return 'off-season';
   if (!snow.isDaytime(now, timeZone)) return 'quiet';
@@ -103,16 +165,18 @@ async function tick({
   if (!delivered.length) {
     await release(key); // ничего не ушло: попробуем в следующий проход
     console.error(`[snow] не отправлено: ${failed.join('; ')}`);
-    // Сообщаем один раз за зиму, чтобы не писать каждые 10 минут.
+    // Сообщаем один раз за зиму, чтобы не писать каждые 2 минуты.
     const first = await col().updateOne({ _id: 'season', failNotified: { $ne: key } }, { $set: { failNotified: key } });
     if (first.modifiedCount > 0) {
       await notify(`❄️ Барф ёғяпти (${where}), лекин хабар юбориб бўлмади: ${failed.join('; ')}\nҚайта уриниб кўраман.`);
     }
     return 'failed';
   }
+  await scheduleVerify(key, now, delivered, message);
   await notify(
     `❄️ Барф ёғяпти: ${where}.\n✉️ Юборилди: ${delivered.join(', ')}` +
-      (failed.length ? `\n⚠️ Юборилмади: ${failed.join('; ')}` : '')
+      (failed.length ? `\n⚠️ Юборилмади: ${failed.join('; ')}` : '') +
+      '\n🔎 5 дақиқадан кейин чатда борлигини текшираман.'
   );
   return 'sent';
 }
@@ -124,15 +188,20 @@ function scheduleSnowAlert(bot, userbot) {
     console.log(`[snow] выключено: ${!userbot ? 'юзербот не подключён' : 'SNOW_CONTACTS не задан'}`);
     return;
   }
-  cron.schedule('*/10 * * * *', async () => {
+  let running = false; // если прошлый проход ещё не закончился (зависла сеть), новый не начинаем
+  cron.schedule(CHECK_EVERY, async () => {
+    if (running) return;
+    running = true;
     try {
       await tick({ bot, userbot, contacts });
     } catch (e) {
       console.error('[snow] сбой:', e.message);
+    } finally {
+      running = false;
     }
   }, { timezone: CONFIG.timezone });
   console.log(`[snow] включено: ${contacts.length} получател(ь/ей)`);
 }
 
 module.exports = scheduleSnowAlert;
-Object.assign(module.exports, { tick, parseContacts, getMessageText, setMessageText, getSeasonState, getUserbot, MAX_TEXT, CONFIRM_WINDOW_MS });
+Object.assign(module.exports, { tick, parseContacts, getMessageText, setMessageText, getSeasonState, getUserbot, verifyDelivery, MAX_TEXT, CONFIRM_WINDOW_MS, VERIFY_AFTER_MS });
