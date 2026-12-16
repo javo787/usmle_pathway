@@ -195,3 +195,52 @@ test('день в боте: утро → «Бошладим» → серия →
   await press('wakeup_06:30'); // профиль уже создан синхронизацией долга после «Срыв»
   assert.equal(tables.UserProfile[0].wakeUpTime, '06:30', 'время подъёма сохраняется');
 });
+
+test('бот заблокирован в чате: одна попытка, одна строка в журнале, 6 часов тишины', async () => {
+  const { safeSend, blockedChats, BLOCKED_TTL_MS } = require('../utils/telegram');
+  const calls = [];
+  const warns = [];
+  const errs = [];
+  const bot = {
+    sendMessage: async (id) => {
+      calls.push(id);
+      if (id === 1) throw new Error('ETELEGRAM: 403 Forbidden: bot was blocked by the user');
+      if (id === 3) throw new Error('ETELEGRAM: 502 Bad Gateway');
+      return { ok: true };
+    },
+  };
+  const [oldWarn, oldErr] = [console.warn, console.error];
+  console.warn = (m) => warns.push(m);
+  console.error = (m) => errs.push(m);
+  try {
+    blockedChats.clear();
+    assert.equal(await safeSend(bot, 1, 'привет'), null);
+    assert.deepEqual(calls, [1], 'без повторной попытки обычным текстом');
+    assert.equal(warns.length, 1);
+    assert.match(warns[0], /заблокирован/);
+    assert.equal(errs.length, 0);
+
+    await safeSend(bot, 1, 'ещё раз');
+    assert.deepEqual(calls, [1], 'второй раз Telegram даже не спрашиваем');
+    assert.equal(warns.length, 1);
+
+    assert.deepEqual(await safeSend(bot, 2, 'другому'), { ok: true }, 'остальные чаты не затронуты');
+
+    // чужая ошибка (сбой Telegram) ведёт себя как раньше: две попытки, две строки, чат не блокируется
+    calls.length = 0;
+    assert.equal(await safeSend(bot, 3, 'сбой'), null);
+    assert.deepEqual(calls, [3, 3]);
+    assert.equal(errs.length, 2);
+    assert.equal(blockedChats.has('3'), false);
+
+    // через 6 часов пробуем снова
+    blockedChats.set('1', Date.now() - BLOCKED_TTL_MS - 1);
+    calls.length = 0;
+    await safeSend(bot, 1, 'вдруг разблокировал');
+    assert.deepEqual(calls, [1]);
+  } finally {
+    console.warn = oldWarn;
+    console.error = oldErr;
+    blockedChats.clear();
+  }
+});

@@ -63,6 +63,20 @@ function delay(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
 
+// Пользователь заблокировал бота или удалил аккаунт: повторять бессмысленно, а в журнале
+// это превращается в сотни одинаковых ошибок. Запоминаем чат и пропускаем его на 6 часов.
+const BLOCKED_RE = /\b403\b.*(blocked by the user|user is deactivated)|chat not found/i;
+const BLOCKED_TTL_MS = 6 * 60 * 60 * 1000;
+const blockedChats = new Map(); // chatId -> когда заметили (мс)
+
+function isBlocked(chatId) {
+  const since = blockedChats.get(String(chatId));
+  if (since === undefined) return false;
+  if (Date.now() - since < BLOCKED_TTL_MS) return true;
+  blockedChats.delete(String(chatId)); // срок вышел: пробуем снова, вдруг разблокировал
+  return false;
+}
+
 /**
  * Send a single chunk — tries Markdown first, then plain text
  */
@@ -74,6 +88,11 @@ async function sendChunk(bot, chatId, text, options = {}) {
       ...options,
     });
   } catch (markdownErr) {
+    if (BLOCKED_RE.test(markdownErr.message)) {
+      blockedChats.set(String(chatId), Date.now());
+      console.warn(`[safeSend] ${chatId}: бот заблокирован этим пользователем (${markdownErr.message}). Пропускаю этот чат 6 часов.`);
+      return null;
+    }
     // Try plain text
     try {
       const plainOptions = { ...options };
@@ -95,6 +114,7 @@ async function sendChunk(bot, chatId, text, options = {}) {
  */
 const safeSend = async (bot, chatId, text, options = {}) => {
   if (!text || !String(text).trim()) return null;
+  if (isBlocked(chatId)) return null;
 
   const MAX_LENGTH = 4000; // Use 4000 instead of 4096 for safety margin
   const str = String(text);
@@ -111,6 +131,7 @@ const safeSend = async (bot, chatId, text, options = {}) => {
   for (let i = 0; i < chunks.length; i++) {
     const chunk = chunks[i];
     lastResult = await sendChunk(bot, chatId, chunk, i === 0 ? options : {});
+    if (isBlocked(chatId)) break; // остальные куски тоже не дойдут
     if (chunks.length > 1 && i < chunks.length - 1) {
       await delay(300);
     }
@@ -155,4 +176,6 @@ module.exports = {
   mainKeyboard,
   escapeMarkdown,
   splitIntoChunks, // exported for testing
+  blockedChats, // exported for testing
+  BLOCKED_TTL_MS,
 };
