@@ -121,81 +121,6 @@ function fakeBot() {
   };
 }
 
-test('день в боте: утро → «Бошладим» → серия → голосовой план → «Срыв»', async () => {
-  mongoose.set('bufferCommands', false);
-  mongoose.set('autoIndex', false);
-  mongoose.set('autoCreate', false);
-  const DayLog = (await import('../models/DayLog.js')).default;
-  const UserProfile = (await import('../models/UserProfile.js')).default;
-  const logs = memory(DayLog);
-  memory(UserProfile);
-  const pending = new Map();
-  Object.defineProperty(mongoose.connection, 'db', {
-    value: {
-      collection: () => ({
-        insertOne: async (doc) => { const id = new mongoose.Types.ObjectId(); pending.set(String(id), doc); return { insertedId: id }; },
-        findOneAndDelete: async ({ _id }) => { const doc = pending.get(String(_id)); pending.delete(String(_id)); return doc || null; },
-        updateOne: async () => {},
-      }),
-    },
-  });
-
-  await new DayLog({ userId: EMAIL, date: yesterday, planning: { schedule: '[x] Анатомия', tomorrowPlans: ['Немис тили 45 дақиқа', 'Anki: 50 та карточка'] } }).save();
-
-  const bot = fakeBot();
-  require('../handlers/callbackHandler')(bot);
-  require('../handlers/commands/streak')(bot);
-  require('../handlers/commands/penalty')(bot);
-  require('../handlers/voiceHandler')(bot);
-  const { greet } = require('../cron/morningGreeting');
-  const press = (data) => bot.listeners.callback_query({ id: '1', from: { id: 111 }, data, message: { chat: { id: 111 }, message_id: 1 } });
-  const stored = () => logs.find((l) => l.date === today);
-  const last = () => bot.sent.filter((m) => m.text).at(-1).text;
-
-  // До часа подъёма молчит, после — присылает перенесённый план.
-  const at = (h, m) => { const d = new Date(`${today}T00:00:00`); d.setHours(h, m); return d; };
-  await greet(bot, EMAIL, at(5, 0));
-  assert.equal(bot.sent.length, 0);
-  await greet(bot, EMAIL, at(6, 30));
-  const morning = bot.sent.find((m) => m.chat === '111');
-  assert.match(morning.text, /Немис тили 45 дақиқа/);
-  assert.match(morning.text, /Серия: 1 кун/);
-  const count = bot.sent.length;
-  await greet(bot, EMAIL, at(6, 31));
-  assert.equal(bot.sent.length, count, 'приветствие не повторяется');
-  assert.equal(stored().planning.carried, true);
-  assert.equal(stored().planning.scheduleTasks.length, 2);
-
-  await press(morning.options.reply_markup.inline_keyboard[0][0].callback_data);
-  assert.ok(stored().checkInAt, 'отметка сохранена в базе');
-  assert.match(last(), /Серия: 2 кун\. Бугун ҳисобга ўтди/);
-
-  await bot.say('🏆 Стрик');
-  assert.match(last(), /Стрик: 2 кун/);
-
-  // Голосовой план добавляется к перенесённому и не теряется.
-  const realFetch = global.fetch;
-  process.env.GEMINI_API_KEY = 'K';
-  const answer = { transcript: 'анатомия', intent: 'plan', planDay: 'today', reply: 'Яхши.', tasks: [{ time: '10:00', text: 'Анатомия: бош мия' }] };
-  global.fetch = async () => ({ ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text: JSON.stringify(answer) }] } }] }) });
-  require('axios').get = async () => ({ data: Buffer.from('ogg') });
-  await bot.listeners.voice({ from: { id: 111 }, chat: { id: 111 }, voice: { file_id: 'f', duration: 3 } });
-  const button = bot.sent.at(-1).options.reply_markup.inline_keyboard[0][0].callback_data;
-  await press(button);
-  global.fetch = realFetch;
-  assert.equal(stored().planning.scheduleTasks.length, 3);
-  assert.match(last(), /Серия: 2 кун/);
-
-  await bot.say('💀 Срыв');
-  assert.equal(stored().streakReset, true);
-  assert.match(last(), /Стрик \*2 кун\*/);
-  await bot.say('🏆 Стрик');
-  assert.match(last(), /Стрик: 0 кун/);
-
-  await press('wakeup_06:30'); // профиль уже создан синхронизацией долга после «Срыв»
-  assert.equal(tables.UserProfile[0].wakeUpTime, '06:30', 'время подъёма сохраняется');
-});
-
 // ── голосовое, когда ИИ перегружен ──
 const waitFor = async (condition, ms = 3000) => {
   const until = Date.now() + ms;
@@ -281,4 +206,79 @@ test('ошибка настройки (ключ не принят) не повт
   } finally {
     t.restore();
   }
+});
+
+test('день в боте: утро → «Бошладим» → серия → голосовой план → «Срыв»', async () => {
+  mongoose.set('bufferCommands', false);
+  mongoose.set('autoIndex', false);
+  mongoose.set('autoCreate', false);
+  const DayLog = (await import('../models/DayLog.js')).default;
+  const UserProfile = (await import('../models/UserProfile.js')).default;
+  const logs = memory(DayLog);
+  memory(UserProfile);
+  const pending = new Map();
+  Object.defineProperty(mongoose.connection, 'db', {
+    value: {
+      collection: () => ({
+        insertOne: async (doc) => { const id = new mongoose.Types.ObjectId(); pending.set(String(id), doc); return { insertedId: id }; },
+        findOneAndDelete: async ({ _id }) => { const doc = pending.get(String(_id)); pending.delete(String(_id)); return doc || null; },
+        updateOne: async () => {},
+      }),
+    },
+  });
+
+  await new DayLog({ userId: EMAIL, date: yesterday, planning: { schedule: '[x] Анатомия', tomorrowPlans: ['Немис тили 45 дақиқа', 'Anki: 50 та карточка'] } }).save();
+
+  const bot = fakeBot();
+  require('../handlers/callbackHandler')(bot);
+  require('../handlers/commands/streak')(bot);
+  require('../handlers/commands/penalty')(bot);
+  require('../handlers/voiceHandler')(bot);
+  const { greet } = require('../cron/morningGreeting');
+  const press = (data) => bot.listeners.callback_query({ id: '1', from: { id: 111 }, data, message: { chat: { id: 111 }, message_id: 1 } });
+  const stored = () => logs.find((l) => l.date === today);
+  const last = () => bot.sent.filter((m) => m.text).at(-1).text;
+
+  // До часа подъёма молчит, после — присылает перенесённый план.
+  const at = (h, m) => { const d = new Date(`${today}T00:00:00`); d.setHours(h, m); return d; };
+  await greet(bot, EMAIL, at(5, 0));
+  assert.equal(bot.sent.length, 0);
+  await greet(bot, EMAIL, at(6, 30));
+  const morning = bot.sent.find((m) => m.chat === '111');
+  assert.match(morning.text, /Немис тили 45 дақиқа/);
+  assert.match(morning.text, /Серия: 1 кун/);
+  const count = bot.sent.length;
+  await greet(bot, EMAIL, at(6, 31));
+  assert.equal(bot.sent.length, count, 'приветствие не повторяется');
+  assert.equal(stored().planning.carried, true);
+  assert.equal(stored().planning.scheduleTasks.length, 2);
+
+  await press(morning.options.reply_markup.inline_keyboard[0][0].callback_data);
+  assert.ok(stored().checkInAt, 'отметка сохранена в базе');
+  assert.match(last(), /Серия: 2 кун\. Бугун ҳисобга ўтди/);
+
+  await bot.say('🏆 Стрик');
+  assert.match(last(), /Стрик: 2 кун/);
+
+  // Голосовой план добавляется к перенесённому и не теряется.
+  const realFetch = global.fetch;
+  process.env.GEMINI_API_KEY = 'K';
+  const answer = { transcript: 'анатомия', intent: 'plan', planDay: 'today', reply: 'Яхши.', tasks: [{ time: '10:00', text: 'Анатомия: бош мия' }] };
+  global.fetch = async () => ({ ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text: JSON.stringify(answer) }] } }] }) });
+  require('axios').get = async () => ({ data: Buffer.from('ogg') });
+  await bot.listeners.voice({ from: { id: 111 }, chat: { id: 111 }, voice: { file_id: 'f', duration: 3 } });
+  const button = bot.sent.at(-1).options.reply_markup.inline_keyboard[0][0].callback_data;
+  await press(button);
+  global.fetch = realFetch;
+  assert.equal(stored().planning.scheduleTasks.length, 3);
+  assert.match(last(), /Серия: 2 кун/);
+
+  await bot.say('💀 Срыв');
+  assert.equal(stored().streakReset, true);
+  assert.match(last(), /Стрик \*2 кун\*/);
+  await bot.say('🏆 Стрик');
+  assert.match(last(), /Стрик: 0 кун/);
+
+  await press('wakeup_06:30'); // профиль уже создан синхронизацией долга после «Срыв»
+  assert.equal(tables.UserProfile[0].wakeUpTime, '06:30', 'время подъёма сохраняется');
 });
