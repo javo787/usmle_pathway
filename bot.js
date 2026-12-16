@@ -14,6 +14,7 @@ const schedulePrayerTimes = require('./cron/prayerTimes');
 const scheduleWeeklyReport = require('./cron/weeklyReport');
 const scheduleAntiRelapse = require('./cron/antiRelapse');
 const scheduleWakeUpPoll = require('./cron/wakeUpPoll');
+const scheduleSnowAlert = require('./cron/snowAlert');
 const setupMessageHandler = require('./handlers/messageHandler');
 const setupVoiceHandler = require('./handlers/voiceHandler');
 const setupCallbackHandler = require('./handlers/callbackHandler');
@@ -57,6 +58,7 @@ if (!CONFIG.botToken || !CONFIG.mongoUri || !ALLOWED_TG_IDS.length) {
   scheduleWeeklyReport(bot, callGemini);
   scheduleAntiRelapse(bot);
   scheduleWakeUpPoll(bot);
+  scheduleSnowAlert(bot, userbot);
 
   // 6. Обработчики сообщений
   setupMessageHandler(bot, { callGemini });
