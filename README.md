@@ -42,3 +42,12 @@ You can check out [the Next.js GitHub repository](https://github.com/vercel/next
 The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
 
 Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+
+## Кто может войти на сайт
+
+Сайт личный, поэтому вход закрыт для чужих аккаунтов Google: иначе любой мог бы войти и тратить ключи Gemini и Groq через голос и AI-коуча.
+
+- Входят свои почты владельца (список в `lib/getMasterEmail.js` и профиль в базе).
+- `ALLOWED_EMAILS` в Vercel — дополнительные адреса через запятую (например, кто-то из семьи). После изменения нужен Redeploy.
+- `ALLOW_ANY_GOOGLE_ACCOUNT=1` — аварийно вернуть вход всем, если вы сами не можете войти.
+- Сессии, выданные раньше, тоже теряют доступ к ИИ: ключи тратить они больше не могут. Дневник, профиль и расходы такие сессии ещё видят, но только свои пустые данные.

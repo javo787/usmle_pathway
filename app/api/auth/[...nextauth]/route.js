@@ -3,6 +3,7 @@ import NextAuth from "next-auth";
 import GoogleProvider from "next-auth/providers/google";
 import { MongoDBAdapter } from "@auth/mongodb-adapter";
 import clientPromise from "@/lib/mongodbAuth";
+import { isEmailAllowed } from "@/lib/emailAccess";
 
 export const authOptions = {
   adapter: MongoDBAdapter(clientPromise),
@@ -16,6 +17,10 @@ export const authOptions = {
     strategy: "jwt",
   },
   callbacks: {
+    // Чужим аккаунтам Google вход закрыт (см. lib/emailAccess.js).
+    async signIn({ user }) {
+      return isEmailAllowed(user?.email);
+    },
     async session({ session, token }) {
       if (session?.user) {
         session.user.id = token.sub; // Привязываем ID пользователя к сессии
