@@ -121,6 +121,93 @@ function fakeBot() {
   };
 }
 
+// ── голосовое, когда ИИ перегружен ──
+const waitFor = async (condition, ms = 3000) => {
+  const until = Date.now() + ms;
+  while (!condition()) {
+    if (Date.now() > until) throw new Error('не дождались');
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+};
+
+async function voiceScenario(retryDelaysMs) {
+  mongoose.set('bufferCommands', false);
+  mongoose.set('autoIndex', false);
+  mongoose.set('autoCreate', false);
+  const DayLog = (await import('../models/DayLog.js')).default;
+  const rows = memory(DayLog);
+  await new DayLog({ userId: EMAIL, date: today, questionPending: true, currentQuestionHour: 10 }).save();
+
+  const bot = fakeBot();
+  require('../handlers/voiceHandler')(bot, { retryDelaysMs });
+  process.env.GEMINI_API_KEY = 'K';
+  delete process.env.GROQ_API_KEY;
+  require('axios').get = async () => ({ data: Buffer.from('ogg') });
+  const answer = { transcript: 'немецкий 40 минут', intent: 'report', planDay: 'today', reply: 'Яхши!', tasks: [] };
+  const api = { status: 503, calls: 0 };
+  const realFetch = global.fetch;
+  global.fetch = async () => {
+    api.calls += 1;
+    if (api.status === 200) return { ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text: JSON.stringify(answer) }] } }] }) };
+    return { ok: false, status: api.status, json: async () => ({ error: { message: 'high demand' } }) };
+  };
+  const texts = () => bot.sent.filter((m) => m.text).map((m) => m.text);
+  const send = () => bot.listeners.voice({ from: { id: 111 }, chat: { id: 111 }, voice: { file_id: 'f', duration: 3 } });
+  return { rows, bot, api, texts, send, restore: () => { global.fetch = realFetch; } };
+}
+
+test('ИИ перегружен: голосовое не пропадает, повторяется само и записывается на свой час', async () => {
+  const t = await voiceScenario([20, 20]);
+  try {
+    await t.send();
+    assert.match(t.texts().at(-1), /ўзим қайта уриниб кўраман/);
+    assert.equal(t.rows[0].hourlyResponses.length, 0, 'пока не записано');
+
+    t.rows[0].currentQuestionHour = 11; // пока ждали, пришёл следующий часовой вопрос
+    t.api.status = 200; // ИИ ожил
+    await waitFor(() => /Эшитганим/.test(t.texts().at(-1) || ''));
+
+    assert.match(t.texts().at(-1), /немецкий 40 минут/);
+    assert.match(t.texts().at(-1), /ИИ банд эди/);
+    assert.equal(t.rows[0].hourlyResponses.length, 1);
+    assert.equal(t.rows[0].hourlyResponses[0].hour, 10, 'ответ ушёл на вопрос 10:00, а не на 11:00');
+    assert.equal(t.rows[0].questionPending, true, 'вопрос 11:00 всё ещё ждёт ответа');
+    assert.equal(t.rows[0].currentQuestionHour, 11);
+  } finally {
+    t.restore();
+  }
+});
+
+test('ИИ так и не ожил: после последней попытки просим прислать заново и больше не стучимся', async () => {
+  const t = await voiceScenario([10, 10]);
+  try {
+    await t.send();
+    await waitFor(() => /қайта юборинг/.test(t.texts().at(-1) || ''));
+    const calls = t.api.calls;
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    assert.equal(t.api.calls, calls, 'повторы закончились');
+    assert.equal(t.rows[0].hourlyResponses.length, 0);
+    assert.equal(t.rows[0].questionPending, true, 'вопрос остался ждать ответа');
+  } finally {
+    t.restore();
+  }
+});
+
+test('ошибка настройки (ключ не принят) не повторяется', async () => {
+  const t = await voiceScenario([10, 10]);
+  try {
+    t.api.status = 401;
+    await t.send();
+    assert.match(t.texts().at(-1), /не принял ключ/);
+    const calls = t.api.calls;
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    assert.equal(t.api.calls, calls);
+    assert.ok(!t.texts().some((x) => /ўзим қайта уриниб кўраман/.test(x)));
+  } finally {
+    t.restore();
+  }
+});
+
 test('день в боте: утро → «Бошладим» → серия → голосовой план → «Срыв»', async () => {
   mongoose.set('bufferCommands', false);
   mongoose.set('autoIndex', false);
