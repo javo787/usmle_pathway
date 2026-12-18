@@ -18,6 +18,21 @@ const today = getToday();
 const yesterday = previousDate(today);
 const day = (date, extra = {}) => ({ date, planning: { schedule: '[ ] Anki: 50 та карточка' }, ...extra });
 
+test('вход на сайт: свои аккаунты владельца и ALLOWED_EMAILS; чужие закрыты, аварийно можно открыть всем', async () => {
+  const { isAllowed, parseEmails, OWNER } = await import('../lib/allowList.js');
+  assert.deepEqual(parseEmails(' Sister@Gmail.com, a@b.co;  c@d.org\n'), ['sister@gmail.com', 'a@b.co', 'c@d.org']);
+  assert.deepEqual(parseEmails(undefined), []);
+
+  assert.equal(isAllowed('stranger@gmail.com', { masterEmail: 'stranger@gmail.com' }), false, 'чужой аккаунт');
+  assert.equal(isAllowed('user.dr04@gmail.com', { masterEmail: OWNER }), true, 'другая почта владельца');
+  assert.equal(isAllowed(OWNER.toUpperCase(), { masterEmail: OWNER }), true, 'регистр не важен');
+  assert.equal(isAllowed('Sister@gmail.com', { masterEmail: 'sister@gmail.com', extra: ['sister@gmail.com'] }), true, 'адрес из ALLOWED_EMAILS');
+  assert.equal(isAllowed('stranger@gmail.com', { masterEmail: 'stranger@gmail.com', extra: ['sister@gmail.com'] }), false);
+  assert.equal(isAllowed('stranger@gmail.com', { openToAll: true }), true, 'ALLOW_ANY_GOOGLE_ACCOUNT=1');
+  assert.equal(isAllowed('', { openToAll: true }), false, 'без адреса не пускаем никогда');
+  assert.equal(isAllowed(undefined, { masterEmail: OWNER }), false);
+});
+
 test('серия: дни подряд с планом; вчерашняя серия жива, пока сегодня не отмечено', () => {
   const two = previousDate(yesterday);
   assert.deepEqual(computeStreak([day(yesterday), day(two)], today), { streak: 2, todayDone: false });
