@@ -94,19 +94,28 @@ async function handlePlanCallback(bot, query, masterEmail) {
   );
 }
 
-function setupVoiceHandler(bot) {
-  bot.on('voice', async (msg) => {
-    const tgId = String(msg.from.id);
-    if (!isAllowed(tgId, CONFIG.userMap)) return;
-    const chatId = msg.chat.id;
+// ИИ перегружен или нет связи — это чаще всего на минуту-две. Голосовое не теряем:
+// сохраняем и сами повторяем (через 1, 3 и 8 минут). Ошибки настройки (ключ, модель) не повторяем.
+const RETRYABLE = new Set(['unavailable', 'network', 'quota', 'empty']);
+const DEFAULT_RETRY_DELAYS_MS = [60 * 1000, 3 * 60 * 1000, 8 * 60 * 1000];
+const MAX_WAITING = 5; // сколько голосовых одновременно ждёт повтора
+let waiting = 0;
 
-    let loading;
+function setupVoiceHandler(bot, { retryDelaysMs = DEFAULT_RETRY_DELAYS_MS } = {}) {
+  /** Один заход обработки. ctx: { attempt, loading, questionHour }. */
+  async function run(msg, ctx) {
+    const tgId = String(msg.from.id);
+    const chatId = msg.chat.id;
+    let loading = ctx.loading;
+    const edit = (text) => bot.editMessageText(text, { chat_id: chatId, message_id: loading.message_id });
+
     try {
-      loading = await bot.sendMessage(chatId, '🎙️ Эшитяпман...');
+      if (loading) await edit('🎙️ Қайта уриняпман...').catch(() => {});
+      else loading = ctx.loading = await bot.sendMessage(chatId, '🎙️ Эшитяпман...');
       const finish = async (text) => {
         // Без Markdown: в расшифровке могут быть символы, ломающие разметку.
         const [first, ...rest] = splitIntoChunks(text, 4000);
-        await bot.editMessageText(first, { chat_id: chatId, message_id: loading.message_id });
+        await edit(first);
         for (const chunk of rest) await bot.sendMessage(chatId, chunk);
       };
 
@@ -123,6 +132,12 @@ function setupVoiceHandler(bot) {
         console.error('[voice] DB error:', e.message);
       }
 
+      // На какой часовой вопрос отвечает это голосовое — запоминаем в момент получения,
+      // чтобы повтор через несколько минут не записал ответ на следующий вопрос.
+      if (ctx.questionHour === undefined) {
+        ctx.questionHour = log && log.questionPending && log.currentQuestionHour != null ? log.currentQuestionHour : null;
+      }
+
       const audio = await downloadVoice(bot, msg.voice.file_id);
       const result = await analyzeVoice({
         audio,
@@ -137,8 +152,8 @@ function setupVoiceHandler(bot) {
 
       let footer = '';
       // Вопрос не считается ответом на ежечасный опрос: он остаётся ждать.
-      if (log && log.questionPending && log.currentQuestionHour != null && result.intent !== 'question') {
-        const hour = log.currentQuestionHour;
+      if (log && ctx.questionHour !== null && result.intent !== 'question') {
+        const hour = ctx.questionHour;
         if (!log.hourlyResponses.some((r) => r.hour === hour)) {
           log.hourlyResponses.push({
             time: `${String(hour).padStart(2, '0')}:00`,
@@ -149,11 +164,14 @@ function setupVoiceHandler(bot) {
           });
           footer = `\n\n✅ Соатлик жавоб сақланди (${String(hour).padStart(2, '0')}:00)`;
         }
-        log.questionPending = false;
-        log.currentQuestionHour = null;
+        if (log.currentQuestionHour === hour) {
+          log.questionPending = false;
+          log.currentQuestionHour = null;
+        }
         await log.save();
       }
 
+      if (ctx.attempt > 0) footer += '\n\n⏱️ ИИ банд эди, шунинг учун жавоб кечикди.';
       if (result.provider === 'groq') footer += '\n\n⚙️ Захира ИИ (Groq) жавоб берди: ўзбек ва тожик тилида хато кўпроқ бўлиши мумкин.';
       await finish(`📝 Эшитганим:\n${result.transcript}\n\n🤖 ${result.reply}${footer}`);
       if (result.intent === 'plan' && result.tasks.length && log) await offerPlan(bot, chatId, masterEmail, result);
@@ -161,10 +179,29 @@ function setupVoiceHandler(bot) {
       console.error('[voice] error:', e.code || '', e.message);
       setState({ lastVoiceErrorAt: new Date(), lastVoiceError: redact(e.message) });
       const reason = e.name === 'AIError' ? describeError(e) : 'Хато юз берди. Тафсилоти: Созлама → Тизим текшируви.';
-      const text = `⚠️ ${reason}`;
-      if (loading) await bot.editMessageText(text, { chat_id: chatId, message_id: loading.message_id }).catch(() => {});
+
+      const delay = retryDelaysMs[ctx.attempt];
+      if (e.name === 'AIError' && RETRYABLE.has(e.code) && delay !== undefined && waiting < MAX_WAITING && loading) {
+        waiting += 1;
+        const minutes = Math.max(1, Math.round(delay / 60000));
+        await edit(`⏳ ${reason}\n\nОвозни сақладим: ${minutes} дақиқадан кейин ўзим қайта уриниб кўраман. Ҳеч нарса қилмасангиз ҳам бўлади.`).catch(() => {});
+        const timer = setTimeout(() => {
+          waiting -= 1;
+          run(msg, { ...ctx, attempt: ctx.attempt + 1, loading }).catch((err) => console.error('[voice] retry:', err.message));
+        }, delay);
+        if (timer.unref) timer.unref();
+        return;
+      }
+
+      const text = `⚠️ ${reason}${ctx.attempt > 0 ? '\n\nОвозни қайта юборинг.' : ''}`;
+      if (loading) await edit(text).catch(() => {});
       else await bot.sendMessage(chatId, text).catch(() => {});
     }
+  }
+
+  bot.on('voice', async (msg) => {
+    if (!isAllowed(String(msg.from.id), CONFIG.userMap)) return;
+    await run(msg, { attempt: 0 });
   });
 }
 

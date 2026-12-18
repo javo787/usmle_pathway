@@ -14,6 +14,7 @@ const schedulePrayerTimes = require('./cron/prayerTimes');
 const scheduleWeeklyReport = require('./cron/weeklyReport');
 const scheduleAntiRelapse = require('./cron/antiRelapse');
 const scheduleWakeUpPoll = require('./cron/wakeUpPoll');
+const scheduleSnowAlert = require('./cron/snowAlert');
 const setupMessageHandler = require('./handlers/messageHandler');
 const setupVoiceHandler = require('./handlers/voiceHandler');
 const setupCallbackHandler = require('./handlers/callbackHandler');
@@ -57,6 +58,7 @@ if (!CONFIG.botToken || !CONFIG.mongoUri || !ALLOWED_TG_IDS.length) {
   scheduleWeeklyReport(bot, callGemini);
   scheduleAntiRelapse(bot);
   scheduleWakeUpPoll(bot);
+  scheduleSnowAlert(bot, userbot);
 
   // 6. Обработчики сообщений
   setupMessageHandler(bot, { callGemini });
@@ -85,6 +87,7 @@ if (!CONFIG.botToken || !CONFIG.mongoUri || !ALLOWED_TG_IDS.length) {
   }).listen(process.env.PORT || 3000, () => {
     console.log(`🌐 HTTP health-check на порту ${process.env.PORT || 3000}`);
   });
+  require('./lib/keepAlive').startKeepAlive();
 
   // Ошибки polling — не роняем процесс
   bot.on('polling_error', (err) => {
