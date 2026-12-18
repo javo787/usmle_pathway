@@ -6,6 +6,7 @@ const { getModels } = require('../ai/core');
 const ENV_NAMES = [
   'TELEGRAM_BOT_TOKEN', 'TELEGRAM_USER_ID', 'MONGODB_URI', 'GEMINI_API_KEY', 'GEMINI_MODEL', 'GROQ_API_KEY', 'GROQ_MODEL', 'RENDER_EXTERNAL_URL',
   'TELEGRAM_API_ID', 'TELEGRAM_API_HASH', 'USERBOT_SESSION', 'NUKE_CONTACTS', 'ENGLISH_BOT_TOKEN',
+  'SNOW_CONTACTS',
 ];
 
 function startHeartbeat(bot, { userbot, englishBot }) {
