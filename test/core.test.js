@@ -141,3 +141,24 @@ test('английский бот: при сбое своей модели бе�
   const failing = withFallback(primary, { model: 'm', generate: async () => { throw new Error('другая'); } });
   await assert.rejects(failing({ parts: [] }), /429/);
 });
+
+// ── Keep-alive для Render ──
+const { startKeepAlive } = require('../lib/keepAlive');
+
+test('keep-alive: без адреса Render ничего не запускает, с адресом обращается к нему', async () => {
+  assert.equal(startKeepAlive({ url: '' }), null);
+  const urls = [];
+  const timer = startKeepAlive({ url: 'https://bot.onrender.com', everyMs: 5, fetchImpl: async (u) => (urls.push(u), { ok: true }) });
+  await new Promise((r) => setTimeout(r, 40));
+  clearInterval(timer);
+  assert.ok(urls.length >= 2 && urls.every((u) => u === 'https://bot.onrender.com'));
+  // Сбой сети не роняет бота.
+  const warnings = [];
+  const realWarn = console.warn;
+  console.warn = (m) => warnings.push(m);
+  const broken = startKeepAlive({ url: 'https://x.test', everyMs: 5, fetchImpl: async () => { throw new Error('boom'); } });
+  await new Promise((r) => setTimeout(r, 30));
+  clearInterval(broken);
+  console.warn = realWarn;
+  assert.match(warnings[0], /boom/);
+});
